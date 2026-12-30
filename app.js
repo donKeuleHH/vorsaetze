@@ -1,0 +1,486 @@
+/* Vorsätze-App: Oberfläche, Speicherung auf dem Gerät und (optional) Abgleich mit Supabase. */
+(function () {
+"use strict";
+const L = window.Logik;
+const SPEICHER = "vorsaetze.daten";
+const KONFIG = window.VORSAETZE_CONFIG || {};
+const ICONS = {
+  Glas: "M8 3h8l-1 8a3 3 0 0 1-6 0zM12 14v7M9 21h6",
+  Tasse: "M5 8h11v6a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4zM16 9h1.5a2.5 2.5 0 0 1 0 5H16M8 3v2M12 3v2",
+  Hantel: "M4 9v6M7 7v10M17 7v10M20 9v6M7 12h10",
+  Tropfen: "M12 3.5c3 3.8 5.5 6.6 5.5 10a5.5 5.5 0 0 1-11 0c0-3.4 2.5-6.2 5.5-10z",
+  Buch: "M12 6.5C10 5 7 4.7 4 5v13c3-.3 6 0 8 1.5 2-1.5 5-1.8 8-1.5V5c-3-.3-6 0-8 1.5zM12 6.5v13",
+  Mond: "M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z",
+  Berg: "M3 19l6-11 4 7 2.5-4L21 19z"
+};
+const FARBEN = { Salbei: "#9ccfae", Bernstein: "#f5b73c", Blau: "#6db3f0", Flieder: "#c3a6f0", Koralle: "#f49a86", Türkis: "#6fd0cf" };
+const P = { haken: "M5 12.5l4.5 4.5L19 7.5", plus: "M12 5v14M5 12h14", minus: "M5 12h14", kreuz: "M6 6l12 12M18 6L6 18", links: "M15 5l-7 7 7 7", rechts: "M9 5l7 7-7 7",
+  zahnrad: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5" };
+const TAGE = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+const TAGE_OFT = ["montags", "dienstags", "mittwochs", "donnerstags", "freitags", "samstags", "sonntags"];
+const MONATE = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+const ARTEN = [
+  ["weglassen", "Weglassen", "x Tage ohne"], ["taeglich", "Abhaken", "an festen Tagen"],
+  ["woche", "Pro Woche", "x Mal, Tage egal"], ["menge", "Menge am Tag", "Liter, Seiten, Schritte"]
+];
+const IDEEN = [
+  { name: "Kein Alkohol", art: "weglassen", ziel: 60, icon: "Glas", farbe: FARBEN.Salbei },
+  { name: "Frühstücksroutine", art: "taeglich", ziel: 1, icon: "Tasse", farbe: FARBEN.Bernstein },
+  { name: "Sport", art: "woche", ziel: 3, icon: "Hantel", farbe: FARBEN.Blau },
+  { name: "Wasser trinken", art: "menge", ziel: 2, einheit: "Liter", icon: "Tropfen", farbe: FARBEN.Türkis },
+  { name: "Lesen", art: "menge", ziel: 20, einheit: "Seiten", icon: "Buch", farbe: FARBEN.Koralle },
+  { name: "Meditieren", art: "taeglich", ziel: 1, icon: "Mond", farbe: FARBEN.Flieder }
+];
+
+/* ---------- Kleine Helfer ---------- */
+const $ = (s) => document.querySelector(s);
+function el(name, attribute, ...kinder) {
+  const e = document.createElement(name);
+  for (const [k, v] of Object.entries(attribute || {})) {
+    if (v == null || v === false) continue;
+    if (k === "tipp") e.addEventListener("click", v);
+    else if (k === "f") e.style.setProperty("--f", v);
+    else if (k === "stil") e.style.cssText += v;
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  e.append(...kinder.flat().filter((k) => k != null && k !== false));
+  return e;
+}
+function bild(d, groesse, staerke) {
+  const ns = "http://www.w3.org/2000/svg", s = document.createElementNS(ns, "svg"), p = document.createElementNS(ns, "path");
+  const a = { viewBox: "0 0 24 24", width: groesse || 24, height: groesse || 24, fill: "none", stroke: "currentColor", "stroke-width": staerke || 1.8, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" };
+  for (const k in a) s.setAttribute(k, a[k]);
+  p.setAttribute("d", d); s.append(p);
+  return s;
+}
+const zahl = (n) => (Math.round(n * 100) / 100).toLocaleString("de-DE");
+const zahlLesen = (t) => { const s = String(t).trim(); return Number(/,/.test(s) ? s.replace(/\./g, "").replace(",", ".") : /^\d{1,3}(\.\d{3})+$/.test(s) ? s.replace(/\./g, "") : s); };
+const heute = () => L.iso(new Date());
+const langesDatum = (t) => L.datum(t).toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" });
+const kurzesDatum = (t) => L.datum(t).toLocaleDateString("de-DE", { weekday: "short", day: "numeric", month: "long" });
+const mehrzahl = (n, eins, viele) => n + " " + (n === 1 ? eins : viele);
+const icon = (z) => ICONS[z.icon] || ICONS.Berg;
+const neueId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+// Wie viel ein Tipp auf Plus dazuzählt
+const schritt = (z) => (z.ziel <= 5 ? 0.25 : z.ziel <= 20 ? 1 : z.ziel <= 100 ? 5 : Math.max(10, Math.round(z.ziel / 10)));
+
+let meldungUhr;
+function melden(text) {
+  const m = $("#meldung"); m.textContent = text; m.hidden = false;
+  clearTimeout(meldungUhr); meldungUhr = setTimeout(() => { m.hidden = true; }, 3200);
+}
+function fragen(titel, text, ja, nein, gefahr) {
+  return new Promise((fertig) => {
+    const d = el("dialog", { "aria-label": titel }, el("h2", {}, titel), el("p", {}, text),
+      el("button", { class: "knopf " + (gefahr ? "gefahr still" : "voll"), type: "button", tipp: () => { d.returnValue = "ja"; d.close("ja"); } }, ja),
+      el("button", { class: "knopf still", type: "button", tipp: () => d.close("nein") }, nein || "Abbrechen"));
+    d.addEventListener("close", () => { d.remove(); fertig(d.returnValue === "ja"); });
+    document.body.append(d); d.showModal();
+  });
+}
+
+/* ---------- Daten ---------- */
+let daten = laden();
+function laden() {
+  try { return L.mischen(L.leer(), JSON.parse(localStorage.getItem(SPEICHER)) || L.leer()); } catch (f) { return L.leer(); }
+}
+function sichern() {
+  try { localStorage.setItem(SPEICHER, JSON.stringify(daten)); }
+  catch (f) { melden("Speichern hat nicht geklappt. Ist der Speicher voll?"); }
+}
+function geaendert() { sichern(); zeichnen(); abgleichBald(); }
+function setzen(z, tag, w) { daten.eintraege[z.id + "|" + tag] = { w, geaendert: Date.now() }; geaendert(); }
+const zieleAlle = () => Object.values(daten.ziele).filter((z) => !z.geloescht).sort((a, b) => a.reihe - b.reihe);
+const letzterTag = (z) => (z.beendet && z.beendet < heute() ? z.beendet : heute());
+
+async function rueckfall(z, tag) {
+  const s = L.serie(daten, z, heute());
+  const ok = await fragen("Zurück auf null?", s.aktuell
+    ? "Dein Zähler steht bei " + mehrzahl(s.aktuell, "Tag", "Tagen") + (tag === heute() ? " und springt auf 0." : " und zählt dann erst ab dem Tag danach.") + " Dein Rekord bleibt stehen."
+    : "Der Tag wird als Rückfall eingetragen.", "Ja, ich hab's vermasselt", "Doch nicht", true);
+  if (ok) { setzen(z, tag, -1); melden(tag === heute() ? "Zurück auf null. Morgen ist Tag 1." : "Rückfall eingetragen. Gezählt wird ab dem Tag danach."); }
+}
+
+/* ---------- Ansichten ---------- */
+let ansicht = "heute", monatJ, monatM, wahl = null, blattNeu = null;
+{ const d = new Date(); monatJ = d.getFullYear(); monatM = d.getMonth(); }
+
+function zeichnen() {
+  ansicht === "heute" ? heuteZeichnen() : auswertungZeichnen();
+  document.querySelectorAll("nav button").forEach((b) => { b.dataset.ziel === ansicht ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"); });
+  if (blattNeu) blattNeu();
+}
+
+function zeile(z) {
+  const t = heute(), ok = L.erledigt(daten, z, t), w = L.wert(daten, z, t);
+  let text, teile = [ok ? 1 : 0], hinweis = null, tipp = () => setzen(z, t, ok ? 0 : 1), zeichen = P.haken, name = z.name + " heute abhaken", klasse = ok ? " an" : "";
+  if (z.art === "weglassen") {
+    const s = L.serie(daten, z, t);
+    text = s.aktuell >= z.ziel ? "geschafft, Tag " + s.aktuell : s.aktuell + " von " + z.ziel + " Tagen";
+    teile = [Math.min(1, s.aktuell / z.ziel)];
+    if (w < 0) { zeichen = P.kreuz; klasse = " rueck"; tipp = () => detail(z.id); name = z.name + ": heute Rückfall"; hinweis = "Rückfall. Morgen geht's neu los."; }
+    else if (s.offen) hinweis = mehrzahl(s.offen, "Tag", "Tage") + " noch nicht eingetragen";
+  } else if (z.art === "taeglich") text = ok ? "erledigt" : "offen";
+  else if (z.art === "woche") {
+    const n = L.woche(daten, z, t).length;
+    text = n + " von " + z.ziel; teile = Array.from({ length: z.ziel }, (_, i) => (i < n ? 1 : 0));
+  } else {
+    text = zahl(w) + " von " + zahl(z.ziel) + " " + (z.einheit || ""); teile = [Math.min(1, w / z.ziel)];
+    if (!ok) { zeichen = P.plus; name = z.name + ": " + zahl(schritt(z)) + " " + (z.einheit || "") + " dazu"; tipp = () => setzen(z, t, Math.round((w + schritt(z)) * 100) / 100); }
+    else { name = z.name + ": geschafft, Details öffnen"; tipp = () => detail(z.id); }
+  }
+  return el("div", { class: "ziel", f: z.farbe },
+    el("button", { class: "ziel-info", type: "button", tipp: () => detail(z.id) },
+      el("span", { class: "ziel-icon" }, bild(icon(z))),
+      el("span", { class: "ziel-mitte" },
+        el("span", { class: "ziel-zeile" }, el("span", { class: "ziel-name" }, z.name), el("span", { class: "ziel-text" }, text)),
+        hinweis ? el("span", { class: "ziel-hinweis" }, hinweis) : null,
+        el("span", { class: "balken" }, teile.map((x) => el("i", {}, el("b", { stil: "width:" + Math.round(x * 100) + "%" })))))),
+    el("button", { class: "haken" + klasse, type: "button", "aria-label": name, "aria-pressed": ok ? "true" : "false", tipp }, bild(zeichen, 22, 2.6)));
+}
+function ruhezeile(z, text) {
+  return el("div", { class: "ziel ruht", f: z.farbe }, el("button", { class: "ziel-info", type: "button", tipp: () => detail(z.id) },
+    el("span", { class: "ziel-icon" }, bild(icon(z))),
+    el("span", { class: "ziel-mitte" }, el("span", { class: "ziel-zeile" }, el("span", { class: "ziel-name" }, z.name), el("span", { class: "ziel-text" }, text)))));
+}
+function gruppe(titel, stand, zeilen) {
+  return zeilen.length ? [el("div", { class: "gruppe" }, el("h2", {}, titel), el("span", {}, stand)), ...zeilen] : [];
+}
+
+function heuteZeichnen() {
+  const t = heute(), aktiv = zieleAlle().filter((z) => !z.beendet);
+  $("#titel").textContent = "Heute"; $("#untertitel").textContent = langesDatum(t);
+  const laeuft = aktiv.filter((z) => z.start <= t);
+  const taeglich = laeuft.filter((z) => z.art !== "woche" && L.faellig(z, t)), woche = laeuft.filter((z) => z.art === "woche");
+  const frei = laeuft.filter((z) => z.art !== "woche" && !L.faellig(z, t)), bald = aktiv.filter((z) => z.start > t);
+  const main = $("#inhalt");
+  if (!aktiv.length) {
+    main.replaceChildren(el("section", { class: "karte" }, el("h2", {}, "Was nimmst du dir vor?"),
+      el("p", {}, "Tipp eine Idee an und pass sie an, oder leg über das Plus oben ein eigenes Ziel an."),
+      IDEEN.slice(0, 3).map((i) => el("button", { class: "idee", type: "button", tipp: () => formular(null, i) },
+        el("span", { class: "ziel-icon", f: i.farbe }, bild(ICONS[i.icon])),
+        el("span", {}, el("strong", {}, i.name), el("small", {}, ARTEN.find((a) => a[0] === i.art)[1]))))));
+    return;
+  }
+  main.replaceChildren(
+    ...gruppe("Täglich", taeglich.filter((z) => L.erledigt(daten, z, t)).length + " von " + taeglich.length + " geschafft", taeglich.map(zeile)),
+    ...gruppe("Diese Woche", L.wochentag(t) === 6 ? "nur noch heute" : "noch bis Sonntag", woche.map(zeile)),
+    ...gruppe("Heute frei", "", frei.map((z) => ruhezeile(z, "Pause"))),
+    ...gruppe("Startet bald", "", bald.map((z) => ruhezeile(z, kurzesDatum(z.start)))));
+}
+
+/* Ein Kalendermonat; tagFn liefert zu jedem Tag Klasse, Farbe und optional einen Tipp */
+function kalender(j, m, tagFn) {
+  const tage = L.monatstage(j, m);
+  return el("div", { class: "kal" }, TAGE.map((t) => el("span", {}, t)),
+    Array.from({ length: L.wochentag(tage[0]) }, () => el("i")),
+    tage.map((t, i) => {
+      const e = tagFn(t);
+      return el(e.tipp ? "button" : "div", { class: "tag " + (e.klasse || "") + (t === heute() ? " heute" : ""), type: e.tipp ? "button" : null,
+        stil: e.farbe ? "background:" + e.farbe + ";color:" + (e.schrift || "var(--auf-farbe)") : "", "aria-label": e.tipp ? langesDatum(t) + (e.wort ? ", " + e.wort : "") : null, tipp: e.tipp }, String(i + 1));
+    }));
+}
+function monatswahl(j, m, wechsel, fruehestens) {
+  const h = new Date(), amEnde = j * 12 + m >= h.getFullYear() * 12 + h.getMonth(), amAnfang = L.monatstage(j, m)[0] <= fruehestens;
+  const gehe = (n) => () => { const d = new Date(j, m + n, 1); wechsel(d.getFullYear(), d.getMonth()); };
+  return el("div", { class: "monatswahl" },
+    el("button", { type: "button", "aria-label": "Voriger Monat", disabled: amAnfang, tipp: gehe(-1) }, bild(P.links, 22, 2.2)),
+    el("span", { class: "m" }, MONATE[m] + (j === h.getFullYear() ? "" : " " + j)),
+    el("button", { type: "button", "aria-label": "Nächster Monat", disabled: amEnde, tipp: gehe(1) }, bild(P.rechts, 22, 2.2)));
+}
+function einzelTag(z, t) {
+  const w = L.wert(daten, z, t), ok = L.erledigt(daten, z, t);
+  if (t < z.start || t > heute() || (z.beendet && t > z.beendet)) return { klasse: "frei" };
+  if (ok) return { farbe: z.farbe, wort: "geschafft" };
+  if (w < 0) return { klasse: "rueckfall", wort: "Rückfall" };
+  if (!L.faellig(z, t)) return { klasse: "frei", wort: "frei" };
+  return { klasse: "leer", wort: "nicht geschafft" };
+}
+const prozent = (a, b) => (b ? Math.round((a / b) * 100) + " %" : "–");
+function urteil(z, m) {
+  if (z.art === "woche") return m.wochen ? "Wochenziel " + m.wochenGeschafft + " von " + m.wochen + " Mal erreicht" : "Noch keine volle Woche";
+  if (z.art === "weglassen") return m.rueckfaelle ? mehrzahl(m.rueckfaelle, "Rückfall", "Rückfälle") : m.faellig ? "Kein Rückfall" : "Noch keine Daten";
+  const s = L.schwacherTag(m.verpasst);
+  return s >= 0 ? "Fällt oft " + TAGE_OFT[s] + " aus" : m.faellig ? "An " + m.geschafft + " von " + mehrzahl(m.faellig, "Tag", "Tagen") : "Noch keine Daten";
+}
+
+function auswertungZeichnen() {
+  $("#titel").textContent = "Auswertung"; $("#untertitel").textContent = "Wie läuft's?";
+  const t = heute(), letzter = L.monatstage(monatJ, monatM).at(-1), erster = L.monatstage(monatJ, monatM)[0];
+  const alle = zieleAlle(), da = alle.filter((z) => z.start <= letzter && z.start <= t && !(z.beendet && z.beendet < erster));
+  const main = $("#inhalt");
+  const start = alle.reduce((a, z) => (z.start < a ? z.start : a), t);
+  if (!da.some((z) => z.id === wahl)) wahl = null;
+  const wechsel = (j, m) => { monatJ = j; monatM = m; zeichnen(); };
+  const zahlen = new Map(da.map((z) => [z.id, L.monat(daten, z, monatJ, monatM, letzterTag(z))]));
+  const z = wahl && daten.ziele[wahl];
+  let q = "–", qText = "geschafft", farbe = "var(--akzent)";
+  if (z) {
+    const m = zahlen.get(z.id); farbe = z.farbe;
+    q = z.art === "woche" ? String(m.geschafft) : prozent(m.geschafft, m.faellig); qText = z.art === "woche" ? "Mal" : "geschafft";
+  } else {
+    let g = 0, f = 0; for (const x of da) if (x.art !== "woche") { g += zahlen.get(x.id).geschafft; f += zahlen.get(x.id).faellig; }
+    q = prozent(g, f);
+  }
+  const kopf = el("div", { class: "aus-kopf" }, monatswahl(monatJ, monatM, wechsel, start),
+    el("div", { class: "quote" }, el("strong", { stil: "color:" + farbe }, q), el("small", {}, qText)));
+  if (!da.length) {
+    main.replaceChildren(kopf, el("section", { class: "karte" }, el("h2", {}, "Noch nichts auszuwerten"),
+      el("p", {}, alle.length ? "Sobald dein erstes Ziel startet und du abhakst, siehst du hier deinen Monat." : "Leg zuerst unter „Heute“ ein Ziel an.")));
+    return;
+  }
+  const stufen = ["#3b4452", "#574f42", "#7d6540", "#b98f3e", "#f5b73c"];
+  const tagFn = z ? (d) => { const e = einzelTag(z, d); return e; } : (d) => {
+    const a = d <= t ? L.tagesanteil(daten, da, d) : null;
+    if (a == null) return { klasse: "frei" };
+    const s = a === 0 ? 0 : a === 1 ? 4 : Math.min(3, Math.max(1, Math.round(a * 4)));
+    return { farbe: stufen[s], schrift: s > 2 ? "#1d1608" : "#fff" };
+  };
+  main.replaceChildren(kopf,
+    el("section", { class: "karte" }, kalender(monatJ, monatM, tagFn), el("p", { class: "kal-text" }, z ? z.name : "Je heller, desto mehr tägliche Ziele geschafft")),
+    el("section", { class: "karte liste" }, da.map((x) => {
+      const m = zahlen.get(x.id), s = L.serie(daten, x, letzterTag(x));
+      return el("button", { type: "button", "aria-pressed": wahl === x.id ? "true" : "false", tipp: () => { wahl = wahl === x.id ? null : x.id; zeichnen(); } },
+        el("span", { stil: "color:" + x.farbe }, bild(icon(x))),
+        el("span", { class: "mitte" }, el("strong", {}, x.name), el("small", {}, urteil(x, m))),
+        el("em", {}, x.art === "woche" ? m.geschafft + " Mal" : x.art === "weglassen" ? mehrzahl(s.aktuell, "Tag", "Tage") : prozent(m.geschafft, m.faellig)));
+    })));
+}
+
+/* ---------- Vollbild ---------- */
+function blatt(titel, links, rechts) {
+  const inhalt = el("div", { class: "blatt-inhalt" });
+  const b = el("div", { class: "blatt", role: "dialog", "aria-modal": "true", "aria-label": titel },
+    el("div", { class: "blatt-kopf" }, el("button", { class: "textknopf", type: "button", tipp: blattZu }, links), el("h1", {}, titel), rechts || el("span")), inhalt);
+  $("#blatt").replaceChildren(b);
+  document.querySelectorAll("#app > *").forEach((e) => { e.inert = true; });
+  return inhalt;
+}
+function blattZu() { $("#blatt").replaceChildren(); blattNeu = null; document.querySelectorAll("#app > *").forEach((e) => { e.inert = false; }); }
+
+/* Detail eines Ziels: Zahlen, Kalender, Tage nachtragen */
+function detail(id) {
+  let gewaehlt = null, j, m;
+  { const z = daten.ziele[id], d = L.datum(letzterTag(z)); j = d.getFullYear(); m = d.getMonth(); if (z.start <= letzterTag(z)) gewaehlt = letzterTag(z); }
+  const z0 = daten.ziele[id];
+  const inhalt = blatt(z0.name, "Zurück", el("button", { class: "textknopf rechts", type: "button", tipp: () => formular(id) }, "Bearbeiten"));
+  blattNeu = () => {
+    const z = daten.ziele[id];
+    if (!z || z.geloescht) { blattZu(); return; }
+    const bis = letzterTag(z), s = L.serie(daten, z, bis), mon = L.monat(daten, z, j, m, bis);
+    const kachel = (wert, text) => el("div", {}, el("strong", { stil: "color:" + z.farbe }, wert), el("small", {}, text));
+    const zahlen = z.art === "woche"
+      ? [kachel(L.woche(daten, z, bis).length + "/" + z.ziel, "diese Woche"), kachel(String(mon.geschafft), "im " + MONATE[m]), kachel(mon.wochen ? mon.wochenGeschafft + "/" + mon.wochen : "–", "Wochenziele")]
+      : [kachel(String(s.aktuell), "Tage am Stück"), kachel(String(s.rekord), "Rekord"), kachel(prozent(mon.geschafft, mon.faellig), "im " + MONATE[m])];
+    const teile = [];
+    if (z.start > heute()) teile.push(el("section", { class: "karte" }, el("h2", {}, "Startet am " + kurzesDatum(z.start)), el("p", {}, "Ab dann kannst du abhaken. Willst du früher los, ändere das Startdatum über „Bearbeiten“.")));
+    else {
+      teile.push(el("div", { class: "zahlen" }, zahlen));
+      teile.push(el("section", { class: "karte" }, monatswahl(j, m, (a, b) => { j = a; m = b; gewaehlt = null; blattNeu(); }, z.start),
+        kalender(j, m, (t) => {
+          const e = einzelTag(z, t);
+          if (t >= z.start && t <= bis) { e.tipp = () => { gewaehlt = t; blattNeu(); }; if (t === gewaehlt) e.klasse = (e.klasse || "") + " gewaehlt"; }
+          return e;
+        }),
+        gewaehlt ? tagEditor(z, gewaehlt) : el("p", { class: "kal-text" }, "Tipp einen Tag an, um ihn nachzutragen.")));
+    }
+    teile.push(el("button", { class: "knopf still", type: "button", tipp: async () => {
+      if (z.beendet) { z.beendet = null; z.geaendert = Date.now(); geaendert(); melden("Läuft wieder."); return; }
+      if (await fragen("Ziel beenden?", "Es verschwindet aus „Heute“, bleibt aber in der Auswertung.", "Beenden")) { z.beendet = heute(); z.geaendert = Date.now(); blattZu(); geaendert(); }
+    } }, z.beendet ? "Wieder aufnehmen" : "Ziel beenden"));
+    teile.push(el("button", { class: "knopf gefahr", type: "button", tipp: async () => {
+      if (!(await fragen("„" + z.name + "“ löschen?", "Alle Einträge dazu sind dann weg. Das lässt sich nicht rückgängig machen.", "Löschen", "Behalten", true))) return;
+      z.geloescht = true; z.geaendert = Date.now();
+      for (const k of Object.keys(daten.eintraege)) if (k.startsWith(z.id + "|")) daten.eintraege[k] = { w: 0, geaendert: Date.now() };
+      blattZu(); geaendert();
+    } }, "Ziel löschen"));
+    inhalt.replaceChildren(...teile);
+  };
+  blattNeu();
+}
+function tagEditor(z, t) {
+  const w = L.wert(daten, z, t), ok = L.erledigt(daten, z, t), k = el("div", { class: "tag-editor", f: z.farbe }, el("h3", {}, t === heute() ? "Heute" : langesDatum(t)));
+  const knopf = (text, an, tipp, rot) => el("button", { class: "knopf " + (an ? "an" + (rot ? " rot" : "") : "still"), type: "button", "aria-pressed": an ? "true" : "false", tipp }, text);
+  if (z.art === "menge") {
+    const feld = el("input", { class: "zahl", inputmode: "decimal", value: zahl(w), "aria-label": "Menge" });
+    const nimm = (n) => { if (Number.isFinite(n) && n >= 0) setzen(z, t, Math.round(n * 100) / 100); else { melden("Das ist keine Zahl."); blattNeu(); } };
+    feld.addEventListener("change", () => nimm(zahlLesen(feld.value)));
+    k.append(el("div", { class: "stufe" },
+      el("button", { class: "rund", type: "button", "aria-label": "Weniger", tipp: () => nimm(Math.max(0, w - schritt(z))) }, bild(P.minus, 20, 2.4)), feld,
+      el("button", { class: "rund", type: "button", "aria-label": "Mehr", tipp: () => nimm(w + schritt(z)) }, bild(P.plus, 20, 2.4)),
+      el("span", {}, "von " + zahl(z.ziel) + " " + (z.einheit || ""))));
+  } else if (z.art === "weglassen") {
+    k.append(el("div", { class: "zweier" }, knopf("Geschafft", ok, () => setzen(z, t, ok ? 0 : 1)), knopf("Rückfall", w < 0, () => (w < 0 ? setzen(z, t, 0) : rueckfall(z, t)), true)));
+  } else {
+    k.append(el("div", { class: "zweier" }, knopf("Geschafft", ok, () => setzen(z, t, 1)), knopf(z.art === "woche" ? "Nicht gemacht" : "Ausgelassen", !ok && t < heute(), () => setzen(z, t, 0), true)));
+  }
+  return k;
+}
+
+/* Ziel anlegen oder bearbeiten */
+function formular(id, vorlage) {
+  const alt = id ? daten.ziele[id] : null, t = heute(), d = L.datum(t);
+  // Ende Dezember ist mit einem neuen Ziel fast immer der 1. Januar gemeint.
+  const start = d.getMonth() === 11 && d.getDate() >= 20 ? d.getFullYear() + 1 + "-01-01" : t;
+  const f = alt ? JSON.parse(JSON.stringify(alt)) : Object.assign({ name: "", art: "taeglich", ziel: 1, einheit: "", icon: "Berg", farbe: FARBEN.Salbei, tage: [1, 1, 1, 1, 1, 1, 1], start }, vorlage);
+  const inhalt = blatt(alt ? "Ziel bearbeiten" : "Neues Ziel", "Abbrechen");
+  blattNeu = null;
+  let fehler = "";
+  const name = el("input", { class: "eingabe", type: "text", maxlength: 40, placeholder: "Wie heißt dein Ziel?", "aria-label": "Name des Ziels", autocomplete: "off" });
+  name.value = f.name; name.addEventListener("input", () => { f.name = name.value; });
+  const druck = (an) => (an ? "true" : "false");
+  function speichern() {
+    f.name = f.name.trim();
+    if (!f.name) fehler = "Gib deinem Ziel noch einen Namen.";
+    else if (f.art !== "taeglich" && !(f.ziel > 0)) fehler = "Trag noch eine Zahl größer als 0 ein.";
+    else if (f.art === "taeglich" && !f.tage.some(Boolean)) fehler = "Wähl mindestens einen Wochentag aus.";
+    else if (!/^\d{4}-\d{2}-\d{2}$/.test(f.start)) fehler = "Wähl noch ein Startdatum aus.";
+    else fehler = "";
+    if (fehler) { malen(); inhalt.scrollTop = 0; return; }
+    if (f.art === "woche") f.ziel = Math.min(7, Math.max(1, Math.round(f.ziel)));
+    if (f.art === "weglassen") f.ziel = Math.max(1, Math.round(f.ziel));
+    if (!f.id) { f.id = neueId(); f.reihe = Date.now(); }
+    f.geaendert = Date.now(); daten.ziele[f.id] = f;
+    blattZu(); geaendert();
+    if (alt) detail(f.id);
+    try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { /* nur ein Wunsch an den Browser */ }
+  }
+  function malen() {
+    let wert;
+    if (f.art === "taeglich") {
+      wert = el("div", { class: "feld" }, el("h2", {}, "An welchen Tagen?"), el("div", { class: "wtage" }, TAGE.map((n, i) =>
+        el("button", { type: "button", "aria-pressed": druck(f.tage[i]), "aria-label": L.datum(L.plus("2027-01-04", i)).toLocaleDateString("de-DE", { weekday: "long" }), tipp: () => { f.tage[i] = f.tage[i] ? 0 : 1; malen(); } }, n))));
+    } else {
+      const um = f.art === "weglassen" ? 5 : f.art === "woche" ? 1 : f.ziel < 10 ? 0.5 : f.ziel < 100 ? 5 : 500;
+      const feld = el("input", { class: "zahl", inputmode: "decimal", "aria-label": "Zielwert" }); feld.value = zahl(f.ziel);
+      feld.addEventListener("input", () => { const n = zahlLesen(feld.value); f.ziel = Number.isFinite(n) ? n : 0; });
+      const aendern = (n) => () => { const max = f.art === "woche" ? 7 : 1e6, min = f.art === "menge" ? 0.5 : 1; f.ziel = Math.min(max, Math.max(min, f.ziel + n)); malen(); };
+      let neben = el("span", {}, f.art === "weglassen" ? "Tage am Stück" : "Mal pro Woche");
+      if (f.art === "menge") {
+        const e = el("input", { class: "einheit", type: "text", maxlength: 12, placeholder: "Einheit", "aria-label": "Einheit, zum Beispiel Liter" }); e.value = f.einheit || "";
+        e.addEventListener("input", () => { f.einheit = e.value.trim(); }); neben = [e, el("span", {}, "am Tag")];
+      }
+      wert = el("div", { class: "feld" }, el("h2", {}, "Wie viel?"), el("div", { class: "stufe" },
+        el("button", { class: "rund", type: "button", "aria-label": "Weniger", tipp: aendern(-um) }, bild(P.minus, 20, 2.4)), feld,
+        el("button", { class: "rund", type: "button", "aria-label": "Mehr", tipp: aendern(um) }, bild(P.plus, 20, 2.4)), neben));
+    }
+    const startfeld = el("input", { class: "eingabe", type: "date", id: "start" }); startfeld.value = f.start;
+    startfeld.addEventListener("change", () => { f.start = startfeld.value; });
+    const form = el("div", { f: f.farbe },
+      el("div", { class: "namenszeile" }, el("span", { class: "bild" }, bild(ICONS[f.icon], 30)), name),
+      fehler ? el("p", { class: "fehler", role: "alert" }, fehler) : null,
+      alt ? null : el("div", { class: "feld" }, el("h2", {}, "Ideen zum Übernehmen"), el("div", { class: "chips" }, IDEEN.map((i) =>
+        el("button", { type: "button", tipp: () => { Object.assign(f, { einheit: "" }, i); name.value = f.name; fehler = ""; malen(); } }, i.name)))),
+      alt ? null : el("div", { class: "feld" }, el("h2", {}, "Wie willst du es messen?"), el("div", { class: "arten" }, ARTEN.map(([a, titel, text]) =>
+        el("button", { type: "button", "aria-pressed": druck(f.art === a), tipp: () => { if (f.art !== a) { f.art = a; f.ziel = { weglassen: 30, taeglich: 1, woche: 3, menge: 1 }[a]; malen(); } } }, el("strong", {}, titel), el("small", {}, text))))),
+      wert,
+      el("div", { class: "feld" }, el("label", { for: "start" }, "Start"), startfeld),
+      el("div", { class: "feld" }, el("h2", {}, "Symbol und Farbe"),
+        el("div", { class: "icons" }, Object.keys(ICONS).map((n) => el("button", { type: "button", "aria-label": n, "aria-pressed": druck(f.icon === n), tipp: () => { f.icon = n; malen(); } }, bild(ICONS[n])))),
+        el("div", { class: "farben" }, Object.entries(FARBEN).map(([n, w]) => el("button", { type: "button", "aria-label": n, "aria-pressed": druck(f.farbe === w), stil: "--w:" + w, tipp: () => { f.farbe = w; malen(); } })))),
+      el("button", { class: "knopf voll", type: "button", tipp: speichern }, alt ? "Änderungen speichern" : "Ziel speichern"));
+    inhalt.replaceChildren(form);
+  }
+  malen();
+}
+
+/* ---------- Einstellungen: Konto und Sicherungsdatei ---------- */
+function einstellungen() {
+  const inhalt = blatt("Einstellungen", "Zurück");
+  blattNeu = () => {
+    const teile = [];
+    if (sb) teile.push(kontoKarte());
+    const datei = el("input", { type: "file", accept: "application/json,.json", hidden: true });
+    datei.addEventListener("change", async () => {
+      let neu = null; try { neu = L.pruefen(JSON.parse(await datei.files[0].text())); } catch (f) { /* unten gemeldet */ }
+      if (!neu) { melden("Das ist keine Sicherung dieser App."); return; }
+      daten = L.mischen(daten, neu); geaendert(); melden("Sicherung eingelesen.");
+    });
+    teile.push(el("section", { class: "karte" }, el("h2", {}, "Sicherung"),
+      el("p", { stil: "margin-bottom:14px" }, sb ? "Zusätzlich zum Konto kannst du deine Daten als Datei ablegen." : "Deine Daten liegen nur auf diesem Gerät. Löschst du die App vom Homebildschirm, sind sie weg. Leg dir ab und zu eine Sicherung ab."),
+      el("button", { class: "knopf voll", type: "button", tipp: sicherungTeilen }, "Sicherung speichern"),
+      el("button", { class: "knopf still", type: "button", tipp: () => datei.click() }, "Sicherung einlesen"), datei));
+    teile.push(el("p", { class: "leise", stil: "text-align:center;font-size:.85rem" }, "Version " + window.APP_VERSION));
+    inhalt.replaceChildren(...teile);
+  };
+  blattNeu();
+}
+async function sicherungTeilen() {
+  const datei = new File([JSON.stringify(daten)], "vorsaetze-" + heute() + ".json", { type: "application/json" });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [datei] })) { await navigator.share({ files: [datei] }); return; }
+  } catch (f) { if (f.name === "AbortError") return; }
+  const a = el("a", { href: URL.createObjectURL(datei), download: datei.name }); document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+function kontoKarte() {
+  if (sitzung) {
+    const text = { ok: "Synchron", laeuft: "Abgleich läuft …", offline: "Offline. Wird nachgeholt.", fehler: "Der Abgleich klappt gerade nicht. Deine Daten sind auf dem Gerät gesichert." }[abgleichStand] || "";
+    return el("section", { class: "karte" }, el("h2", {}, "Konto"), el("p", {}, sitzung.user.email), el("p", { stil: "margin-bottom:14px" }, text),
+      el("button", { class: "knopf still", type: "button", tipp: async () => { await sb.auth.signOut({ scope: "local" }); } }, "Abmelden"));
+  }
+  const mail = el("input", { class: "eingabe", type: "email", id: "mail", autocomplete: "username" }), pw = el("input", { class: "eingabe", type: "password", id: "pw", autocomplete: "current-password" });
+  const fehler = el("p", { class: "fehler", role: "alert", hidden: true }), knopf = el("button", { class: "knopf voll", type: "submit" }, "Anmelden");
+  const form = el("form", {}, el("div", { class: "feld" }, el("label", { for: "mail" }, "E-Mail"), mail), el("div", { class: "feld" }, el("label", { for: "pw" }, "Passwort"), pw), fehler, knopf);
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault(); knopf.disabled = true; fehler.hidden = true;
+    let a; try { a = await sb.auth.signInWithPassword({ email: mail.value.trim(), password: pw.value }); } catch (f) { a = { error: f }; }
+    knopf.disabled = false;
+    if (a.error) { fehler.textContent = /invalid/i.test(a.error.message || "") ? "E-Mail oder Passwort stimmt nicht." : "Die Anmeldung hat nicht geklappt. Bist du online?"; fehler.hidden = false; }
+  });
+  return el("section", { class: "karte" }, el("h2", {}, "Konto"), el("p", { stil: "margin-bottom:14px" }, "Melde dich mit deinem MealMap-Konto an, dann sind deine Daten auch bei einem neuen Handy wieder da."), form);
+}
+
+/* ---------- Abgleich mit Supabase (nur wenn config.js ausgefüllt ist) ---------- */
+let sb = null, sitzung = null, abgleichStand = "", abgleichUhr = null, abgleichLaeuft = false, nochmal = false;
+function abgleichBald() { if (sitzung) { clearTimeout(abgleichUhr); abgleichUhr = setTimeout(abgleichen, 1200); } }
+function stand(s) { abgleichStand = s; if (blattNeu && $(".blatt-kopf h1").textContent === "Einstellungen") blattNeu(); }
+async function abgleichen() {
+  if (!sb || !sitzung) return;
+  if (abgleichLaeuft) { nochmal = true; return; }
+  abgleichLaeuft = true; stand("laeuft");
+  try {
+    const nutzer = sitzung.user.id;
+    const a = await sb.from("vorsaetze_daten").select("daten").eq("user_id", nutzer).maybeSingle();
+    if (a.error) throw a.error;
+    const fern = (a.data && a.data.daten) || L.leer(), vorher = JSON.stringify(daten);
+    daten = L.mischen(daten, fern);
+    if (JSON.stringify(daten) !== vorher) { sichern(); zeichnenWennFrei(); }
+    if (JSON.stringify(sortiert(daten)) !== JSON.stringify(sortiert(L.mischen(L.leer(), fern)))) {
+      const b = await sb.from("vorsaetze_daten").upsert({ user_id: nutzer, daten, aktualisiert: new Date().toISOString() });
+      if (b.error) throw b.error;
+    }
+    stand("ok");
+  } catch (f) { stand(navigator.onLine === false ? "offline" : "fehler"); }
+  abgleichLaeuft = false;
+  if (nochmal) { nochmal = false; abgleichBald(); }
+}
+// Die Datenbank sortiert Schlüssel um, deshalb vor dem Vergleichen vereinheitlichen.
+function sortiert(x) { return x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, sortiert(x[k])])) : x; }
+// Nichts neu zeichnen, während jemand tippt.
+function zeichnenWennFrei() { const a = document.activeElement; if (!a || a.tagName !== "INPUT") zeichnen(); }
+
+/* ---------- Start ---------- */
+$("#plus").addEventListener("click", () => formular(null));
+$("#zahnrad").addEventListener("click", einstellungen);
+document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => { ansicht = b.dataset.ziel; $("#inhalt").scrollTop = 0; zeichnen(); }));
+let gezeichnetAm = heute();
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible") return;
+  if (gezeichnetAm !== heute()) { gezeichnetAm = heute(); const n = new Date(); monatJ = n.getFullYear(); monatM = n.getMonth(); zeichnen(); }
+  abgleichen();
+});
+setInterval(() => { if (gezeichnetAm !== heute()) { gezeichnetAm = heute(); zeichnenWennFrei(); } }, 30000);
+window.addEventListener("online", abgleichen);
+if (KONFIG.url && KONFIG.key && window.supabase) {
+  sb = window.supabase.createClient(KONFIG.url, KONFIG.key, { auth: { storageKey: "vorsaetze-auth", persistSession: true, autoRefreshToken: true } });
+  sb.auth.onAuthStateChange((_, s) => { const neu = !!s !== !!sitzung; sitzung = s; if (neu) { if (blattNeu) blattNeu(); setTimeout(abgleichen, 0); } });
+}
+zeichnen();
+
+if ("serviceWorker" in navigator) {
+  const hatte = !!navigator.serviceWorker.controller; let neu = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (hatte && !neu) { neu = true; if (!$("#blatt").children.length) location.reload(); } });
+  window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+}
+})();

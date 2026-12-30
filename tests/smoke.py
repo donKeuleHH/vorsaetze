@@ -1,0 +1,114 @@
+"""Startet die App lokal im Browser und prüft die wichtigsten Abläufe. Supabase wird nur nachgestellt."""
+import functools, http.server, json, os, sys, threading
+from playwright.sync_api import sync_playwright
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT = os.path.join(ROOT, "tests", "out"); os.makedirs(OUT, exist_ok=True)
+class H(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a): pass
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(H, directory=ROOT))
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+URL = f"http://localhost:{srv.server_port}/"
+erg = []
+def pruefe(n, ok): erg.append(bool(ok)); print(("OK     " if ok else "FEHLER ") + n)
+
+def ziel(i, name, art, ziel, icon, farbe, **k):
+    return dict(id=i, name=name, art=art, ziel=ziel, icon=icon, farbe=farbe, tage=[1]*7, start="2027-01-01", reihe=len(i), geaendert=1, einheit="", **k)
+def beispiel():
+    Z = [ziel("a","Kein Alkohol","weglassen",60,"Glas","#9ccfae"), ziel("bb","Frühstücksroutine","taeglich",1,"Tasse","#f5b73c"),
+         ziel("ccc","Sport","woche",3,"Hantel","#6db3f0"), {**ziel("dddd","Wasser trinken","menge",2,"Tropfen","#6fd0cf"), "einheit":"Liter"}]
+    E = {}
+    for n in range(1, 28):
+        t = f"2027-01-{n:02d}"
+        E["a|"+t] = {"w":1,"geaendert":1}
+        if n not in (3,10,17,24): E["bb|"+t] = {"w":1,"geaendert":1}
+        if n in (2,5,7,9,12,16,18,20,22,24,25,27): E["ccc|"+t] = {"w":1,"geaendert":1}
+        E["dddd|"+t] = {"w":1 if n % 5 == 0 else 2,"geaendert":1}
+    return {"ziele": {z["id"]: z for z in Z}, "eintraege": E}
+
+with sync_playwright() as p:
+    b = p.chromium.launch(executable_path=os.environ.get("CHROME") or None)
+    def seite(zeit, daten=None, konfig=None, breite=390, hoehe=844):
+        c = b.new_context(viewport={"width":breite,"height":hoehe}, locale="de-DE", timezone_id="Europe/Berlin", service_workers="block", has_touch=True, is_mobile=True)
+        pg = c.new_page(); pg.fehler = []
+        pg.on("pageerror", lambda f: pg.fehler.append(str(f)))
+        pg.clock.install(time=zeit)
+        if konfig: pg.route("**/config.js", lambda r: r.fulfill(content_type="text/javascript", body="window.VORSAETZE_CONFIG="+json.dumps(konfig)))
+        if daten: pg.add_init_script("if(!localStorage.getItem('vorsaetze.daten'))localStorage.setItem('vorsaetze.daten',%s)" % json.dumps(json.dumps(daten)))
+        pg.goto(URL); return pg
+    bild = lambda pg, n: pg.screenshot(path=os.path.join(OUT, n + ".png"))
+
+    # 1. Erster Start am 30. Dezember, Ziele anlegen
+    pg = seite("2026-12-30T14:00:00"); bild(pg, "1-leer")
+    pg.click("text=Kein Alkohol")
+    pruefe("Start ist mit 1. Januar vorbelegt", pg.input_value("#start") == "2027-01-01")
+    bild(pg, "2-formular")
+    pg.click("text=Ziel speichern")
+    pruefe("Ziel wartet unter 'Startet bald'", pg.is_visible("text=Startet bald"))
+    pg.click("#plus"); pg.click("text=Ziel speichern")
+    pruefe("Ohne Namen kommt ein Hinweis", pg.is_visible("text=Gib deinem Ziel noch einen Namen"))
+    pg.click(".chips >> text=Wasser trinken"); pg.fill("[aria-label=Zielwert]", "2,5"); pg.fill("#start", "2026-12-30"); pg.click("text=Ziel speichern")
+    pg.click("[aria-label^='Wasser trinken: 0,25']")
+    pruefe("Menge zählt hoch", pg.is_visible("text=0,25 von 2,5 Liter"))
+    pg.reload(); pruefe("Daten überleben Neustart", pg.is_visible("text=0,25 von 2,5 Liter"))
+    pruefe("Keine Fehler (1)", not pg.fehler)
+
+    # 2. Vier Wochen später
+    pg = seite("2027-01-28T20:00:00", beispiel()); bild(pg, "3-heute")
+    pruefe("Alkohol: 27 von 60", pg.is_visible("text=27 von 60 Tagen"))
+    pg.click("[aria-label='Kein Alkohol heute abhaken']"); pruefe("Abhaken: 28", pg.is_visible("text=28 von 60 Tagen"))
+    pg.click("[aria-label='Sport heute abhaken']"); pruefe("Sport 3 von 3", pg.is_visible("text=3 von 3"))
+    pg.click("nav >> text=Auswertung"); bild(pg, "4-auswertung")
+    pruefe("Muster sonntags erkannt", pg.is_visible("text=Fällt oft sonntags aus"))
+    pg.click(".liste >> text=Frühstücksroutine"); bild(pg, "5-einzeln")
+    pg.click("nav >> text=Heute"); pg.click(".ziel-info >> text=Kein Alkohol"); bild(pg, "6-detail")
+    pg.click(".zweier >> text=Rückfall"); bild(pg, "7-rueckfall"); pg.click("text=Doch nicht")
+    pruefe("Doch nicht ändert nichts", pg.inner_text(".zahlen div:nth-child(1) strong") == "28")
+    pg.click(".zweier >> text=Rückfall"); pg.click("text=Ja, ich hab's vermasselt")
+    pg.wait_for_function("document.querySelector('.zahlen strong').textContent==='0'")
+    pruefe("Rückfall: Zähler 0, Rekord 27", pg.inner_text(".zahlen div:nth-child(2) strong") == "27")
+    pg.click("[aria-label^='Mittwoch, 20. Januar']"); pruefe("Alter Tag wählbar", pg.is_visible("h3:has-text('20. Januar')"))
+    pg.click("text=Bearbeiten"); pg.fill("[aria-label=Zielwert]", "90"); pg.click("text=Änderungen speichern"); pg.click("text=Zurück")
+    bild(pg, "8-nach-rueckfall"); pruefe("Ziel auf 90 geändert", pg.is_visible("text=0 von 90 Tagen"))
+    pg.click(".ziel-info >> text=Sport"); pg.click("text=Ziel beenden"); pg.click("dialog >> text='Beenden'")
+    pg.wait_for_selector("dialog", state="detached"); pruefe("Beendetes Ziel weg aus Heute", not pg.is_visible(".ziel >> text=Sport"))
+    pg.click("nav >> text=Auswertung"); pruefe("... aber in Auswertung", pg.is_visible(".liste >> text=Sport"))
+    pg.click("nav >> text=Heute"); pg.click(".ziel-info >> text=Wasser"); pg.click("text=Ziel löschen"); pg.click("dialog >> text='Löschen'")
+    pg.wait_for_selector("dialog", state="detached"); pruefe("Löschen klappt", not pg.is_visible("text=Wasser trinken"))
+    pg.click("#zahnrad"); bild(pg, "9-einstellungen")
+    alt = json.dumps(beispiel()); pg.set_input_files("input[type=file]", {"name":"x.json","mimeType":"application/json","buffer":b"{}"})
+    pg.wait_for_selector("text=Das ist keine Sicherung"); pruefe("Falsche Datei wird abgelehnt", True)
+    pruefe("Keine Fehler (2)", not pg.fehler)
+
+    # 3. Tageswechsel bei offener App
+    pg = seite("2027-01-28T23:59:00", beispiel()); pg.click("[aria-label='Kein Alkohol heute abhaken']"); pg.clock.run_for(120000)
+    pruefe("Nach Mitternacht ist der neue Tag offen", pg.is_visible("text=Freitag, 29. Januar") and pg.get_attribute("[aria-label='Kein Alkohol heute abhaken']", "aria-pressed") == "false")
+
+    # 4. Kleines iPhone: nichts ragt seitlich raus
+    pg = seite("2027-01-28T20:00:00", beispiel(), breite=320, hoehe=568); bild(pg, "10-klein")
+    pruefe("320 px ohne Überstand", pg.evaluate("document.querySelector('#inhalt').scrollWidth<=320"))
+    pg.click("#plus"); pg.click(".arten >> text=Menge am Tag"); pruefe("Formular bei 320 px", pg.evaluate("document.querySelector('.blatt-inhalt').scrollWidth<=320"))
+
+    # 5. Abgleich mit nachgestelltem Supabase: anmelden, holen, mischen, hochladen
+    fern = beispiel(); fern["ziele"].pop("ccc"); hoch = []
+    pg = seite("2027-01-28T20:00:00", {"ziele":{"neu": ziel("neu","Nur lokal","taeglich",1,"Mond","#c3a6f0")},"eintraege":{}}, {"url":"https://test.supabase.co","key":"x"})
+    kopf = {"access-control-allow-origin":"*","access-control-allow-headers":"*","access-control-allow-methods":"*"}
+    def server(r):
+        q = r.request
+        if q.method == "OPTIONS": return r.fulfill(status=200, headers=kopf)
+        if "/token" in q.url: return r.fulfill(json={"access_token":"a.b.c","token_type":"bearer","expires_in":3600,"expires_at":1801170000,"refresh_token":"r","user":{"id":"u1","email":"test@example.com","aud":"authenticated"}}, headers=kopf)
+        if q.method == "GET": return r.fulfill(json=[{"daten":fern}], headers=kopf)
+        hoch.append(json.loads(q.post_data)); return r.fulfill(status=201, headers=kopf)
+    pg.route("https://test.supabase.co/**", server)
+    pg.click("#zahnrad"); pg.fill("#mail", "test@example.com"); pg.fill("#pw", "test"); pg.click("button >> text=Anmelden"); pg.wait_for_selector("text=Synchron")
+    pg.click("text=Zurück")
+    pruefe("Abgleich mischt beide Stände", pg.is_visible("text=Nur lokal") and pg.is_visible("text=27 von 60 Tagen"))
+    pruefe("Hochgeladen wird der gemischte Stand", hoch and {"neu","a"} <= set(hoch[-1]["daten"]["ziele"]) and hoch[-1]["user_id"] == "u1")
+    pruefe("Keine Fehler (5)", not pg.fehler); print(pg.fehler)
+
+    # 6. Offline-Start über den Service Worker, fremder Speicher bleibt
+    c = b.new_context(); pg = c.new_page(); pg.goto(URL); pg.evaluate("caches.open('essensplan-v98')")
+    pg.evaluate("navigator.serviceWorker.ready"); pg.wait_for_timeout(800); c.set_offline(True); pg.reload()
+    pruefe("Startet offline", pg.is_visible("text=Was nimmst du dir vor?"))
+    pruefe("MealMap-Speicher unangetastet", pg.evaluate("caches.has('essensplan-v98')"))
+    b.close()
+print(f"{sum(erg)} von {len(erg)} ok"); sys.exit(0 if all(erg) else 1)

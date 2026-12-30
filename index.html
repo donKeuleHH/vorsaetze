@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Vorsätze</title>
+  <meta name="theme-color" content="#2a313c">
+  <meta name="color-scheme" content="dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Vorsätze">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="app-icon-180.png">
+  <link rel="icon" type="image/svg+xml" href="app-icon.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app" style="display: contents">
+    <header class="kopf">
+      <div><h1 id="titel">Heute</h1><p id="untertitel"></p></div>
+      <div class="kopf-rechts">
+        <button id="zahnrad" class="rund" type="button" aria-label="Einstellungen"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M4 7h8M18 7h2M4 17h2M12 17h8"/><circle cx="15" cy="7" r="2.6"/><circle cx="9" cy="17" r="2.6"/></svg></button>
+        <button id="plus" class="rund" type="button" aria-label="Neues Ziel"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+      </div>
+    </header>
+    <main id="inhalt"></main>
+    <nav aria-label="Ansichten">
+      <button type="button" data-ziel="heute"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 12.2l2.5 2.5 4.7-5"/></svg>Heute</button>
+      <button type="button" data-ziel="auswertung"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M5 20v-7M12 20V5M19 20v-10"/></svg>Auswertung</button>
+    </nav>
+  </div>
+  <div id="blatt"></div>
+  <div id="meldung" class="meldung" role="status" hidden></div>
+  <script>window.APP_VERSION = "1.0";</script>
+  <script src="config.js"></script>
+  <script src="supabase.js"></script>
+  <script src="logik.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
