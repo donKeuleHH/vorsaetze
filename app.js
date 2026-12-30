@@ -428,7 +428,7 @@ function kontoKarte() {
     knopf.disabled = false;
     if (a.error) { fehler.textContent = /invalid/i.test(a.error.message || "") ? "E-Mail oder Passwort stimmt nicht." : "Die Anmeldung hat nicht geklappt. Bist du online?"; fehler.hidden = false; }
   });
-  return el("section", { class: "karte" }, el("h2", {}, "Konto"), el("p", { stil: "margin-bottom:14px" }, "Melde dich mit deinem MealMap-Konto an, dann sind deine Daten auch bei einem neuen Handy wieder da."), form);
+  return el("section", { class: "karte" }, el("h2", {}, "Konto"), el("p", { stil: "margin-bottom:14px" }, "Melde dich an, dann sind deine Daten auch bei einem neuen Handy wieder da."), form);
 }
 
 /* ---------- Abgleich mit Supabase (nur wenn config.js ausgefüllt ist) ---------- */
