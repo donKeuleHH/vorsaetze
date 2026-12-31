@@ -4,7 +4,8 @@
      ziele:     { id: { id, name, icon, farbe, art, ziel, einheit, tage[7], start, reihe, beendet, geloescht, geaendert } },
      eintraege: { "id|JJJJ-MM-TT": { w, geaendert } }
    }
-   art: "weglassen" (w: 1 = geschafft, -1 = Rückfall), "taeglich" (w: 1), "woche" (w: 1), "menge" (w: Menge)
+   art: "weglassen" (w: 1 = geschafft, -1 = Rückfall), "taeglich" (w: 1), "woche" (w: 1), "menge" (w: Menge),
+        "summe" (w: Menge, zählt von start bis ende auf ein Gesamtziel, z. B. 300.000 Schritte im Januar)
 */
 (function (wurzel) {
   "use strict";
@@ -23,7 +24,7 @@
     return e ? e.w : 0;
   }
   function faellig(z, tag) {
-    if (tag < z.start) return false;
+    if (tag < z.start || (z.ende && tag > z.ende)) return false;
     return z.art === "taeglich" ? !!z.tage[wochentag(tag)] : true;
   }
   function erledigt(daten, z, tag) {
@@ -91,8 +92,22 @@
 
   /* Anteil der geschafften täglichen Ziele an einem Tag, null wenn nichts fällig war. */
   function tagesanteil(daten, ziele, tag) {
-    const f = ziele.filter((z) => z.art !== "woche" && faellig(z, tag) && !(z.beendet && tag > z.beendet));
+    const f = ziele.filter((z) => z.art !== "woche" && z.art !== "summe" && faellig(z, tag) && !(z.beendet && tag > z.beendet));
     return f.length ? f.filter((z) => erledigt(daten, z, tag)).length / f.length : null;
+  }
+
+  /* Stand eines Gesamtziels. Heute zählt als Tag erst mit, wenn etwas eingetragen ist. */
+  function gesamt(daten, z, heute) {
+    let geschafft = 0, tage = 0, vergangen = 0, fehlend = 0;
+    for (let t = z.start; t <= z.ende; t = plus(t, 1)) {
+      const w = Math.max(0, wert(daten, z, t));
+      tage++; geschafft += w;
+      if (t < heute || (t === heute && w > 0)) vergangen++;
+      if (t < heute && !w) fehlend++;
+    }
+    const rest = Math.max(0, z.ziel - geschafft), uebrig = tage - vergangen;
+    return { geschafft, rest, tage, uebrig, fehlend, schnitt: tage ? z.ziel / tage : 0, noetig: uebrig ? Math.ceil(rest / uebrig) : 0,
+      vorsprung: Math.round(geschafft - (tage ? (z.ziel / tage) * vergangen : 0)), vorbei: uebrig === 0 || heute > z.ende };
   }
 
   /* Text der Erinnerung für einen Tag, null wenn nichts offen ist. */
@@ -103,6 +118,10 @@
     if (z.art === "woche") {
       const n = woche(daten, z, tag).length;
       return n >= z.ziel ? null : n + " von " + z.ziel + " diese Woche. Geht heute noch was?";
+    }
+    if (z.art === "summe") {
+      const g = gesamt(daten, z, tag);
+      return g.rest ? "Trag noch deinen Stand von heute ein. Es fehlen " + String(Math.round(g.rest)).replace(/\B(?=(\d{3})+$)/g, ".") + (z.einheit ? " " + z.einheit : "") + "." : null;
     }
     if (z.art === "menge") return "Noch " + zahl(z.ziel - wert(daten, z, tag)) + (z.einheit ? " " + z.einheit : "") + " bis zum Ziel.";
     return "Schon erledigt? Dann kurz abhaken.";
@@ -138,8 +157,9 @@
     const m = leer(), tagMuster = /^\d{4}-\d{2}-\d{2}$/;
     for (const z of Object.values(roh.ziele)) {
       if (!z || typeof z.id !== "string" || typeof z.name !== "string") continue;
-      if (!["weglassen", "taeglich", "woche", "menge"].includes(z.art) || !tagMuster.test(z.start)) continue;
+      if (!["weglassen", "taeglich", "woche", "menge", "summe"].includes(z.art) || !tagMuster.test(z.start)) continue;
       if (!Array.isArray(z.tage) || z.tage.length !== 7 || !(Number(z.ziel) >= 0)) continue;
+      if (z.art === "summe" && !tagMuster.test(z.ende)) continue;
       if (!/^#[0-9a-f]{6}$/i.test(z.farbe)) continue;
       m.ziele[z.id] = z;
     }
@@ -150,6 +170,6 @@
     return m;
   }
 
-  const L = { iso, datum, plus, wochentag, montag, leer, wert, faellig, erledigt, serie, woche, monatstage, monat, schwacherTag, tagesanteil, erinnerung, faelligeErinnerungen, mischen, pruefen };
+  const L = { iso, datum, plus, wochentag, montag, leer, wert, faellig, erledigt, serie, woche, monatstage, monat, schwacherTag, tagesanteil, gesamt, erinnerung, faelligeErinnerungen, mischen, pruefen };
   if (typeof module !== "undefined" && module.exports) module.exports = L; else wurzel.Logik = L;
 })(typeof window !== "undefined" ? window : globalThis);

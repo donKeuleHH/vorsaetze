@@ -11,7 +11,8 @@ const ICONS = {
   Tropfen: "M12 3.5c3 3.8 5.5 6.6 5.5 10a5.5 5.5 0 0 1-11 0c0-3.4 2.5-6.2 5.5-10z",
   Buch: "M12 6.5C10 5 7 4.7 4 5v13c3-.3 6 0 8 1.5 2-1.5 5-1.8 8-1.5V5c-3-.3-6 0-8 1.5zM12 6.5v13",
   Mond: "M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z",
-  Berg: "M3 19l6-11 4 7 2.5-4L21 19z"
+  Berg: "M3 19l6-11 4 7 2.5-4L21 19z",
+  Schuh: "M3 17V9.5c1.5 1 3.5 1 5-1 2 3 4.5 4.3 7.5 4.7 3 .4 5.5 1.3 5.5 3.8zM3 20h18M11 11l-1.5 1.5M13.5 12.5L12 14"
 };
 const FARBEN = { Salbei: "#9ccfae", Bernstein: "#f5b73c", Blau: "#6db3f0", Flieder: "#c3a6f0", Koralle: "#f49a86", Türkis: "#6fd0cf" };
 const P = { haken: "M5 12.5l4.5 4.5L19 7.5", plus: "M12 5v14M5 12h14", minus: "M5 12h14", kreuz: "M6 6l12 12M18 6L6 18", links: "M15 5l-7 7 7 7", rechts: "M9 5l7 7-7 7",
@@ -21,14 +22,16 @@ const TAGE_OFT = ["montags", "dienstags", "mittwochs", "donnerstags", "freitags"
 const MONATE = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
 const ARTEN = [
   ["weglassen", "Weglassen", "x Tage ohne"], ["taeglich", "Abhaken", "an festen Tagen"],
-  ["woche", "Pro Woche", "x Mal, Tage egal"], ["menge", "Menge am Tag", "Liter, Seiten, Schritte"]
+  ["woche", "Pro Woche", "x Mal, Tage egal"], ["menge", "Menge am Tag", "Liter, Seiten, Schritte"],
+  ["summe", "Gesamtziel", "z. B. 300.000 Schritte bis Monatsende"]
 ];
 // Vorschlag, wenn eine Erinnerung eingeschaltet wird
-const VORSCHLAG = { weglassen: "22:00", taeglich: "09:00", woche: "18:00", menge: "16:00" };
+const VORSCHLAG = { weglassen: "22:00", taeglich: "09:00", woche: "18:00", menge: "16:00", summe: "21:30" };
 const IDEEN = [
   { name: "Kein Alkohol", art: "weglassen", ziel: 60, icon: "Glas", farbe: FARBEN.Salbei },
   { name: "Frühstücksroutine", art: "taeglich", ziel: 1, icon: "Tasse", farbe: FARBEN.Bernstein },
   { name: "Sport", art: "woche", ziel: 3, icon: "Hantel", farbe: FARBEN.Blau },
+  { name: "Schritte", art: "summe", ziel: 300000, einheit: "Schritte", icon: "Schuh", farbe: FARBEN.Koralle },
   { name: "Wasser trinken", art: "menge", ziel: 2, einheit: "Liter", icon: "Tropfen", farbe: FARBEN.Türkis },
   { name: "Lesen", art: "menge", ziel: 20, einheit: "Seiten", icon: "Buch", farbe: FARBEN.Koralle },
   { name: "Meditieren", art: "taeglich", ziel: 1, icon: "Mond", farbe: FARBEN.Flieder }
@@ -64,7 +67,7 @@ const mehrzahl = (n, eins, viele) => n + " " + (n === 1 ? eins : viele);
 const icon = (z) => ICONS[z.icon] || ICONS.Berg;
 const neueId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 // Wie viel ein Tipp auf Plus dazuzählt
-const schritt = (z) => (z.ziel <= 5 ? 0.25 : z.ziel <= 20 ? 1 : z.ziel <= 100 ? 5 : Math.max(10, Math.round(z.ziel / 10)));
+const schritt = (z) => (z.art === "summe" ? 500 : z.ziel <= 5 ? 0.25 : z.ziel <= 20 ? 1 : z.ziel <= 100 ? 5 : Math.max(10, Math.round(z.ziel / 10)));
 
 let meldungUhr;
 function melden(text) {
@@ -93,7 +96,13 @@ function sichern() {
 function geaendert() { sichern(); zeichnen(); abgleichBald(); }
 function setzen(z, tag, w) { daten.eintraege[z.id + "|" + tag] = { w, geaendert: Date.now() }; geaendert(); }
 const zieleAlle = () => Object.values(daten.ziele).filter((z) => !z.geloescht).sort((a, b) => a.reihe - b.reihe);
-const letzterTag = (z) => (z.beendet && z.beendet < heute() ? z.beendet : heute());
+const letzterTag = (z) => [heute(), z.beendet, z.ende].filter(Boolean).sort()[0];
+const monatsende = (t) => { const d = L.datum(t); return L.iso(new Date(d.getFullYear(), d.getMonth() + 1, 0, 12)); };
+// Farbe z über den Kartenhintergrund legen
+function blass(hex, anteil) {
+  const a = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)), b = [0x32, 0x3a, 0x47];
+  return "rgb(" + a.map((x, i) => Math.round(x * anteil + b[i] * (1 - anteil))).join(",") + ")";
+}
 
 async function rueckfall(z, tag) {
   const s = L.serie(daten, z, heute());
@@ -101,6 +110,30 @@ async function rueckfall(z, tag) {
     ? "Dein Zähler steht bei " + mehrzahl(s.aktuell, "Tag", "Tagen") + (tag === heute() ? " und springt auf 0." : " und zählt dann erst ab dem Tag danach.") + " Dein Rekord bleibt stehen."
     : "Der Tag wird als Rückfall eingetragen.", "Ja, ich hab's vermasselt", "Doch nicht", true);
   if (ok) { setzen(z, tag, -1); melden(tag === heute() ? "Zurück auf null. Morgen ist Tag 1." : "Rückfall eingetragen. Gezählt wird ab dem Tag danach."); }
+}
+
+// Tageswerte eines Gesamtziels eintragen: heute und, falls noch vergessen, gestern
+function eintragen(z) {
+  const bis = letzterTag(z), t = heute(), tage = [bis, L.plus(bis, -1)].filter((x) => x >= z.start);
+  const wort = (x) => (x === t ? "Heute" : x === L.plus(t, -1) ? "Gestern" : kurzesDatum(x));
+  const felder = tage.map((x) => {
+    const w = L.wert(daten, z, x), f = el("input", { class: "eingabe", inputmode: "decimal", id: "tag-" + x, placeholder: "0", autocomplete: "off" });
+    f.value = w ? zahl(w) : ""; return [x, f];
+  });
+  const fehler = el("p", { class: "fehler", role: "alert", hidden: true }, "Das ist keine Zahl.");
+  const d = el("dialog", { "aria-label": z.name + " eintragen" }, el("form", {}, el("h2", {}, z.einheit || z.name),
+    el("p", {}, "Trag den Wert für den ganzen Tag ein. Du kannst ihn später überschreiben."),
+    felder.map(([x, f]) => el("div", { class: "feld" }, el("label", { for: "tag-" + x }, wort(x)), f)), fehler,
+    el("button", { class: "knopf voll", type: "submit" }, "Speichern"), el("button", { class: "knopf still", type: "button", tipp: () => d.close() }, "Abbrechen")));
+  d.querySelector("form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const werte = felder.map(([x, f]) => [x, f.value.trim() ? zahlLesen(f.value) : 0]);
+    if (werte.some(([, n]) => !Number.isFinite(n) || n < 0)) { fehler.hidden = false; return; }
+    for (const [x, n] of werte) if (n !== L.wert(daten, z, x)) daten.eintraege[z.id + "|" + x] = { w: n, geaendert: Date.now() };
+    d.close(); geaendert();
+  });
+  d.addEventListener("close", () => d.remove());
+  document.body.append(d); d.showModal();
 }
 
 /* ---------- Ansichten ---------- */
@@ -126,6 +159,12 @@ function zeile(z) {
   else if (z.art === "woche") {
     const n = L.woche(daten, z, t).length;
     text = n + " von " + z.ziel; teile = Array.from({ length: z.ziel }, (_, i) => (i < n ? 1 : 0));
+  } else if (z.art === "summe") {
+    const g = L.gesamt(daten, z, t);
+    text = g.rest ? "noch " + zahl(g.rest) : "geschafft"; teile = [Math.min(1, g.geschafft / z.ziel)];
+    if (g.rest) hinweis = g.fehlend ? mehrzahl(g.fehlend, "Tag", "Tage") + " noch nicht eingetragen" : g.vorbei ? "Zeit ist um" : "Nötig: " + zahl(g.noetig) + " am Tag";
+    if (!ok) zeichen = P.plus;
+    name = z.name + " eintragen"; tipp = () => eintragen(z);
   } else {
     text = zahl(w) + " von " + zahl(z.ziel) + " " + (z.einheit || ""); teile = [Math.min(1, w / z.ziel)];
     if (!ok) { zeichen = P.plus; name = z.name + ": " + zahl(schritt(z)) + " " + (z.einheit || "") + " dazu"; tipp = () => setzen(z, t, Math.round((w + schritt(z)) * 100) / 100); }
@@ -153,13 +192,13 @@ function heuteZeichnen() {
   const t = heute(), aktiv = zieleAlle().filter((z) => !z.beendet);
   $("#titel").textContent = "Heute"; $("#untertitel").textContent = langesDatum(t);
   const laeuft = aktiv.filter((z) => z.start <= t);
-  const taeglich = laeuft.filter((z) => z.art !== "woche" && L.faellig(z, t)), woche = laeuft.filter((z) => z.art === "woche");
-  const frei = laeuft.filter((z) => z.art !== "woche" && !L.faellig(z, t)), bald = aktiv.filter((z) => z.start > t);
+  const taeglich = laeuft.filter((z) => z.art !== "woche" && z.art !== "summe" && L.faellig(z, t)), summen = laeuft.filter((z) => z.art === "summe"), woche = laeuft.filter((z) => z.art === "woche");
+  const frei = laeuft.filter((z) => z.art !== "woche" && z.art !== "summe" && !L.faellig(z, t)), bald = aktiv.filter((z) => z.start > t);
   const main = $("#inhalt");
   if (!aktiv.length) {
     main.replaceChildren(el("section", { class: "karte" }, el("h2", {}, "Was nimmst du dir vor?"),
       el("p", {}, "Tipp eine Idee an und pass sie an, oder leg über das Plus oben ein eigenes Ziel an."),
-      IDEEN.slice(0, 3).map((i) => el("button", { class: "idee", type: "button", tipp: () => formular(null, i) },
+      IDEEN.slice(0, 4).map((i) => el("button", { class: "idee", type: "button", tipp: () => formular(null, i) },
         el("span", { class: "ziel-icon", f: i.farbe }, bild(ICONS[i.icon])),
         el("span", {}, el("strong", {}, i.name), el("small", {}, ARTEN.find((a) => a[0] === i.art)[1]))))));
     return;
@@ -167,6 +206,7 @@ function heuteZeichnen() {
   main.replaceChildren(
     ...gruppe("Täglich", taeglich.filter((z) => L.erledigt(daten, z, t)).length + " von " + taeglich.length + " geschafft", taeglich.map(zeile)),
     ...gruppe("Diese Woche", L.wochentag(t) === 6 ? "nur noch heute" : "noch bis Sonntag", woche.map(zeile)),
+    ...gruppe("Gesamtziel", summen.length === 1 ? (summen[0].ende < t ? "beendet" : "bis " + L.datum(summen[0].ende).toLocaleDateString("de-DE", { day: "numeric", month: "long" })) : "", summen.map(zeile)),
     ...gruppe("Heute frei", "", frei.map((z) => ruhezeile(z, "Pause"))),
     ...gruppe("Startet bald", "", bald.map((z) => ruhezeile(z, kurzesDatum(z.start)))));
 }
@@ -192,7 +232,12 @@ function monatswahl(j, m, wechsel, fruehestens) {
 }
 function einzelTag(z, t) {
   const w = L.wert(daten, z, t), ok = L.erledigt(daten, z, t);
-  if (t < z.start || t > heute() || (z.beendet && t > z.beendet)) return { klasse: "frei" };
+  if (t < z.start || t > heute() || (z.beendet && t > z.beendet) || (z.ende && t > z.ende)) return { klasse: "frei" };
+  if (z.art === "summe") {
+    if (!ok) return { klasse: "leer", wort: "nicht eingetragen" };
+    const voll = w >= L.gesamt(daten, z, t).schnitt;
+    return { farbe: voll ? z.farbe : blass(z.farbe, 0.4), schrift: voll ? null : "#fff", wort: zahl(w) + " " + (z.einheit || "") };
+  }
   if (ok) return { farbe: z.farbe, wort: "geschafft" };
   if (w < 0) return { klasse: "rueckfall", wort: "Rückfall" };
   if (!L.faellig(z, t)) return { klasse: "frei", wort: "frei" };
@@ -201,6 +246,7 @@ function einzelTag(z, t) {
 const prozent = (a, b) => (b ? Math.round((a / b) * 100) + " %" : "–");
 function urteil(z, m) {
   if (z.art === "woche") return m.wochen ? "Wochenziel " + m.wochenGeschafft + " von " + m.wochen + " Mal erreicht" : "Noch keine volle Woche";
+  if (z.art === "summe") { const g = L.gesamt(daten, z, heute()); return zahl(g.geschafft) + " von " + zahl(z.ziel); }
   if (z.art === "weglassen") return m.rueckfaelle ? mehrzahl(m.rueckfaelle, "Rückfall", "Rückfälle") : m.faellig ? "Kein Rückfall" : "Noch keine Daten";
   const s = L.schwacherTag(m.verpasst);
   return s >= 0 ? "Fällt oft " + TAGE_OFT[s] + " aus" : m.faellig ? "An " + m.geschafft + " von " + mehrzahl(m.faellig, "Tag", "Tagen") : "Noch keine Daten";
@@ -209,7 +255,7 @@ function urteil(z, m) {
 function auswertungZeichnen() {
   $("#titel").textContent = "Auswertung"; $("#untertitel").textContent = "Wie läuft's?";
   const t = heute(), letzter = L.monatstage(monatJ, monatM).at(-1), erster = L.monatstage(monatJ, monatM)[0];
-  const alle = zieleAlle(), da = alle.filter((z) => z.start <= letzter && z.start <= t && !(z.beendet && z.beendet < erster));
+  const alle = zieleAlle(), da = alle.filter((z) => z.start <= letzter && z.start <= t && !(z.beendet && z.beendet < erster) && !(z.ende && z.ende < erster));
   const main = $("#inhalt");
   const start = alle.reduce((a, z) => (z.start < a ? z.start : a), t);
   if (!da.some((z) => z.id === wahl)) wahl = null;
@@ -219,9 +265,10 @@ function auswertungZeichnen() {
   let q = "–", qText = "geschafft", farbe = "var(--akzent)";
   if (z) {
     const m = zahlen.get(z.id); farbe = z.farbe;
-    q = z.art === "woche" ? String(m.geschafft) : prozent(m.geschafft, m.faellig); qText = z.art === "woche" ? "Mal" : "geschafft";
+    if (z.art === "summe") { q = zahl(L.monatstage(monatJ, monatM).reduce((a, d) => a + (d >= z.start && d <= z.ende ? L.wert(daten, z, d) : 0), 0)); qText = z.einheit || "gesamt"; }
+    else { q = z.art === "woche" ? String(m.geschafft) : prozent(m.geschafft, m.faellig); qText = z.art === "woche" ? "Mal" : "geschafft"; }
   } else {
-    let g = 0, f = 0; for (const x of da) if (x.art !== "woche") { g += zahlen.get(x.id).geschafft; f += zahlen.get(x.id).faellig; }
+    let g = 0, f = 0; for (const x of da) if (x.art !== "woche" && x.art !== "summe") { g += zahlen.get(x.id).geschafft; f += zahlen.get(x.id).faellig; }
     q = prozent(g, f);
   }
   const kopf = el("div", { class: "aus-kopf" }, monatswahl(monatJ, monatM, wechsel, start),
@@ -239,13 +286,13 @@ function auswertungZeichnen() {
     return { farbe: stufen[s], schrift: s > 2 ? "#1d1608" : "#fff" };
   };
   main.replaceChildren(kopf,
-    el("section", { class: "karte" }, kalender(monatJ, monatM, tagFn), el("p", { class: "kal-text" }, z ? z.name : "Je heller, desto mehr tägliche Ziele geschafft")),
+    el("section", { class: "karte" }, kalender(monatJ, monatM, tagFn), el("p", { class: "kal-text" }, z ? z.name + (z.art === "summe" ? ": kräftig ab " + zahl(Math.ceil(z.ziel / L.gesamt(daten, z, t).tage)) + " am Tag" : "") : "Je heller, desto mehr tägliche Ziele geschafft")),
     el("section", { class: "karte liste" }, da.map((x) => {
       const m = zahlen.get(x.id), s = L.serie(daten, x, letzterTag(x));
       return el("button", { type: "button", "aria-pressed": wahl === x.id ? "true" : "false", tipp: () => { wahl = wahl === x.id ? null : x.id; zeichnen(); } },
         el("span", { stil: "color:" + x.farbe }, bild(icon(x))),
         el("span", { class: "mitte" }, el("strong", {}, x.name), el("small", {}, urteil(x, m))),
-        el("em", {}, x.art === "woche" ? m.geschafft + " Mal" : x.art === "weglassen" ? mehrzahl(s.aktuell, "Tag", "Tage") : prozent(m.geschafft, m.faellig)));
+        el("em", {}, x.art === "summe" ? prozent(Math.min(x.ziel, L.gesamt(daten, x, t).geschafft), x.ziel) : x.art === "woche" ? m.geschafft + " Mal" : x.art === "weglassen" ? mehrzahl(s.aktuell, "Tag", "Tage") : prozent(m.geschafft, m.faellig)));
     })));
 }
 
@@ -274,10 +321,17 @@ function detail(id) {
     const zahlen = z.art === "woche"
       ? [kachel(L.woche(daten, z, bis).length + "/" + z.ziel, "diese Woche"), kachel(String(mon.geschafft), "im " + MONATE[m]), kachel(mon.wochen ? mon.wochenGeschafft + "/" + mon.wochen : "–", "Wochenziele")]
       : [kachel(String(s.aktuell), "Tage am Stück"), kachel(String(s.rekord), "Rekord"), kachel(prozent(mon.geschafft, mon.faellig), "im " + MONATE[m])];
+    if (z.art === "summe") { const g = L.gesamt(daten, z, heute()); zahlen.splice(0, 3, kachel(zahl(g.geschafft), "geschafft"), kachel(zahl(g.rest), "fehlen noch"), kachel(g.rest && !g.vorbei ? zahl(g.noetig) : "–", "nötig am Tag")); }
     const teile = [];
     if (z.start > heute()) teile.push(el("section", { class: "karte" }, el("h2", {}, "Startet am " + kurzesDatum(z.start)), el("p", {}, "Ab dann kannst du abhaken. Willst du früher los, ändere das Startdatum über „Bearbeiten“.")));
     else {
-      teile.push(el("div", { class: "zahlen" }, zahlen));
+      teile.push(el("div", { class: "zahlen" + (z.art === "summe" ? " klein" : "") }, zahlen));
+      if (z.art === "summe") {
+        const g = L.gesamt(daten, z, heute()), e = z.einheit ? " " + z.einheit : "";
+        const text = !g.rest ? "Geschafft! Das Gesamtziel ist erreicht." : g.vorbei ? "Die Zeit ist um, es haben " + zahl(g.rest) + e + " gefehlt." : g.fehlend ? mehrzahl(g.fehlend, "Tag ist", "Tage sind") + " noch nicht eingetragen." :
+          g.vorsprung > 0 ? "Du liegst " + zahl(g.vorsprung) + e + " vor dem Plan." : g.vorsprung < 0 ? "Du liegst " + zahl(-g.vorsprung) + e + " hinter dem Plan." : "Du liegst genau im Plan.";
+        teile.push(el("p", { class: "plan" }, text));
+      }
       teile.push(el("section", { class: "karte" }, monatswahl(j, m, (a, b) => { j = a; m = b; gewaehlt = null; blattNeu(); }, z.start),
         kalender(j, m, (t) => {
           const e = einzelTag(z, t);
@@ -303,14 +357,14 @@ function detail(id) {
 function tagEditor(z, t) {
   const w = L.wert(daten, z, t), ok = L.erledigt(daten, z, t), k = el("div", { class: "tag-editor", f: z.farbe }, el("h3", {}, t === heute() ? "Heute" : langesDatum(t)));
   const knopf = (text, an, tipp, rot) => el("button", { class: "knopf " + (an ? "an" + (rot ? " rot" : "") : "still"), type: "button", "aria-pressed": an ? "true" : "false", tipp }, text);
-  if (z.art === "menge") {
-    const feld = el("input", { class: "zahl", inputmode: "decimal", value: zahl(w), "aria-label": "Menge" });
+  if (z.art === "menge" || z.art === "summe") {
+    const feld = el("input", { class: "zahl" + (z.art === "summe" ? " breit" : ""), inputmode: "decimal", value: zahl(w), "aria-label": "Menge" });
     const nimm = (n) => { if (Number.isFinite(n) && n >= 0) setzen(z, t, Math.round(n * 100) / 100); else { melden("Das ist keine Zahl."); blattNeu(); } };
     feld.addEventListener("change", () => nimm(zahlLesen(feld.value)));
     k.append(el("div", { class: "stufe" },
       el("button", { class: "rund", type: "button", "aria-label": "Weniger", tipp: () => nimm(Math.max(0, w - schritt(z))) }, bild(P.minus, 20, 2.4)), feld,
       el("button", { class: "rund", type: "button", "aria-label": "Mehr", tipp: () => nimm(w + schritt(z)) }, bild(P.plus, 20, 2.4)),
-      el("span", {}, "von " + zahl(z.ziel) + " " + (z.einheit || ""))));
+      el("span", {}, (z.art === "summe" ? "" : "von " + zahl(z.ziel) + " ") + (z.einheit || ""))));
   } else if (z.art === "weglassen") {
     k.append(el("div", { class: "zweier" }, knopf("Geschafft", ok, () => setzen(z, t, ok ? 0 : 1)), knopf("Rückfall", w < 0, () => (w < 0 ? setzen(z, t, 0) : rueckfall(z, t)), true)));
   } else {
@@ -337,8 +391,10 @@ function formular(id, vorlage) {
     else if (f.art !== "taeglich" && !(f.ziel > 0)) fehler = "Trag noch eine Zahl größer als 0 ein.";
     else if (f.art === "taeglich" && !f.tage.some(Boolean)) fehler = "Wähl mindestens einen Wochentag aus.";
     else if (!/^\d{4}-\d{2}-\d{2}$/.test(f.start)) fehler = "Wähl noch ein Startdatum aus.";
+    else if (f.art === "summe" && !(f.ende >= f.start)) fehler = "Das Ende muss nach dem Start liegen.";
     else fehler = "";
     if (fehler) { malen(); inhalt.scrollTop = 0; return; }
+    if (f.art !== "summe") delete f.ende;
     if (f.art === "woche") f.ziel = Math.min(7, Math.max(1, Math.round(f.ziel)));
     if (f.art === "weglassen") f.ziel = Math.max(1, Math.round(f.ziel));
     if (!f.id) { f.id = neueId(); f.reihe = Date.now(); }
@@ -354,30 +410,34 @@ function formular(id, vorlage) {
       wert = el("div", { class: "feld" }, el("h2", {}, "An welchen Tagen?"), el("div", { class: "wtage" }, TAGE.map((n, i) =>
         el("button", { type: "button", "aria-pressed": druck(f.tage[i]), "aria-label": L.datum(L.plus("2027-01-04", i)).toLocaleDateString("de-DE", { weekday: "long" }), tipp: () => { f.tage[i] = f.tage[i] ? 0 : 1; malen(); } }, n))));
     } else {
-      const um = f.art === "weglassen" ? 5 : f.art === "woche" ? 1 : f.ziel < 10 ? 0.5 : f.ziel < 100 ? 5 : 500;
-      const feld = el("input", { class: "zahl", inputmode: "decimal", "aria-label": "Zielwert" }); feld.value = zahl(f.ziel);
+      const um = f.art === "weglassen" ? 5 : f.art === "woche" ? 1 : f.art === "summe" ? 10000 : f.ziel < 10 ? 0.5 : f.ziel < 100 ? 5 : 500;
+      const feld = el("input", { class: "zahl" + (f.art === "summe" ? " breit" : ""), inputmode: "decimal", "aria-label": "Zielwert" }); feld.value = zahl(f.ziel);
       feld.addEventListener("input", () => { const n = zahlLesen(feld.value); f.ziel = Number.isFinite(n) ? n : 0; });
-      const aendern = (n) => () => { const max = f.art === "woche" ? 7 : 1e6, min = f.art === "menge" ? 0.5 : 1; f.ziel = Math.min(max, Math.max(min, f.ziel + n)); malen(); };
+      const aendern = (n) => () => { const max = f.art === "woche" ? 7 : 1e8, min = f.art === "menge" ? 0.5 : 1; f.ziel = Math.min(max, Math.max(min, f.ziel + n)); malen(); };
       let neben = el("span", {}, f.art === "weglassen" ? "Tage am Stück" : "Mal pro Woche");
-      if (f.art === "menge") {
+      if (f.art === "menge" || f.art === "summe") {
         const e = el("input", { class: "einheit", type: "text", maxlength: 12, placeholder: "Einheit", "aria-label": "Einheit, zum Beispiel Liter" }); e.value = f.einheit || "";
-        e.addEventListener("input", () => { f.einheit = e.value.trim(); }); neben = [e, el("span", {}, "am Tag")];
+        e.addEventListener("input", () => { f.einheit = e.value.trim(); }); neben = f.art === "summe" ? e : [e, el("span", {}, "am Tag")];
       }
       wert = el("div", { class: "feld" }, el("h2", {}, "Wie viel?"), el("div", { class: "stufe" },
         el("button", { class: "rund", type: "button", "aria-label": "Weniger", tipp: aendern(-um) }, bild(P.minus, 20, 2.4)), feld,
         el("button", { class: "rund", type: "button", "aria-label": "Mehr", tipp: aendern(um) }, bild(P.plus, 20, 2.4)), neben));
     }
     const startfeld = el("input", { class: "eingabe", type: "date", id: "start" }); startfeld.value = f.start;
-    startfeld.addEventListener("change", () => { f.start = startfeld.value; });
+    startfeld.addEventListener("change", () => { f.start = startfeld.value; if (f.art === "summe" && f.start && !(f.ende >= f.start)) { f.ende = monatsende(f.start); endefeld.value = f.ende; } });
+    if (f.art === "summe" && !f.ende) f.ende = monatsende(f.start);
+    const endefeld = el("input", { class: "eingabe", type: "date", id: "ende" }); endefeld.value = f.ende || "";
+    endefeld.addEventListener("change", () => { f.ende = endefeld.value; });
     const form = el("div", { f: f.farbe },
       el("div", { class: "namenszeile" }, el("span", { class: "bild" }, bild(ICONS[f.icon], 30)), name),
       fehler ? el("p", { class: "fehler", role: "alert" }, fehler) : null,
       alt ? null : el("div", { class: "feld" }, el("h2", {}, "Ideen zum Übernehmen"), el("div", { class: "chips" }, IDEEN.map((i) =>
         el("button", { type: "button", tipp: () => { Object.assign(f, { einheit: "" }, i); name.value = f.name; fehler = ""; malen(); } }, i.name)))),
       alt ? null : el("div", { class: "feld" }, el("h2", {}, "Wie willst du es messen?"), el("div", { class: "arten" }, ARTEN.map(([a, titel, text]) =>
-        el("button", { type: "button", "aria-pressed": druck(f.art === a), tipp: () => { if (f.art !== a) { f.art = a; f.ziel = { weglassen: 30, taeglich: 1, woche: 3, menge: 1 }[a]; malen(); } } }, el("strong", {}, titel), el("small", {}, text))))),
+        el("button", { type: "button", "aria-pressed": druck(f.art === a), tipp: () => { if (f.art !== a) { f.art = a; f.ziel = { weglassen: 30, taeglich: 1, woche: 3, menge: 1, summe: 300000 }[a]; if (a === "summe" && !f.einheit) f.einheit = "Schritte"; malen(); } } }, el("strong", {}, titel), el("small", {}, text))))),
       wert,
       el("div", { class: "feld" }, el("label", { for: "start" }, "Start"), startfeld),
+      f.art === "summe" ? el("div", { class: "feld" }, el("label", { for: "ende" }, "Ende"), endefeld) : null,
       el("div", { class: "feld" }, el("h2", {}, "Erinnerung"), el("div", { class: "erinnern" }, el("span", { class: "mitte" }, "Erinnern, wenn noch offen"),
         zeitwahl(f.erinnern, VORSCHLAG[f.art], f.name || "Ziel", (u) => { f.erinnern = u; }))),
       el("div", { class: "feld" }, el("h2", {}, "Symbol und Farbe"),

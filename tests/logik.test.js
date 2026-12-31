@@ -107,3 +107,20 @@ test("Erinnerung: Uhrzeit, Verspätung, beendete Ziele", () => {
   z.beendet = null; z.erinnern = null; assert.equal(n("09:00"), 0);
   z.erinnern = "99:99"; assert.equal(n("09:00"), 0);
 });
+
+test("Gesamtziel: 300.000 Schritte im Januar", () => {
+  const z = ziel({ art: "summe", ziel: 300000, einheit: "Schritte", ende: "2027-01-31" });
+  let g = L.gesamt(daten(z, {}), z, "2026-12-31");
+  assert.deepEqual([g.rest, g.tage, g.uebrig, g.noetig, g.vorbei], [300000, 31, 31, 9678, false]);
+  g = L.gesamt(daten(z, { "2027-01-01": 15000, "2027-01-02": 5000 }), z, "2027-01-03");
+  assert.deepEqual([g.geschafft, g.rest, g.uebrig, g.noetig, g.vorsprung, g.fehlend], [20000, 280000, 29, 9656, 645, 0]);
+  g = L.gesamt(daten(z, { "2027-01-01": 15000, "2027-01-03": 5000 }), z, "2027-01-03");
+  assert.deepEqual([g.uebrig, g.fehlend], [28, 1]);
+  g = L.gesamt(daten(z, { "2027-01-05": 310000 }), z, "2027-02-02");
+  assert.deepEqual([g.rest, g.noetig, g.vorbei], [0, 0, true]);
+  assert.equal(L.faellig(z, "2027-02-01"), false);
+  assert.match(L.erinnerung(daten(z, { "2027-01-01": 15000 }), z, "2027-01-02"), /285\.000 Schritte\.$/);
+  assert.equal(L.erinnerung(daten(z, { "2027-01-02": 15000 }), z, "2027-01-02"), null);
+  assert.equal(L.erinnerung(daten(z, {}), z, "2027-02-01"), null);
+  assert.equal(L.tagesanteil(daten(z, {}), [z], "2027-01-02"), null);
+});

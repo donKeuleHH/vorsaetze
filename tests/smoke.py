@@ -143,6 +143,24 @@ with sync_playwright() as p:
     pg.click("text=Abbrechen"); pg.click("#zahnrad"); pg.click("text=Mitteilungen ausschalten"); pg.wait_for_selector("text=Mitteilungen einschalten")
     pruefe("Ausschalten meldet das Handy ab", any(x[0] == "DELETE" for x in rufe)); pruefe("Keine Fehler (7)", not pg.fehler); print(pg.fehler)
 
+    # 8. Gesamtziel: 300.000 Schritte
+    pg = seite("2026-12-31T14:00:00", beispiel()); pg.click("#plus"); pg.click(".chips >> text=Schritte")
+    pruefe("Schritte: Ziel, Start, Ende vorbelegt", (pg.input_value("[aria-label=Zielwert]"), pg.input_value("#start"), pg.input_value("#ende")) == ("300.000", "2027-01-01", "2027-01-31"))
+    bild(pg, "13-schritte-formular"); pg.click("text=Ziel speichern"); pruefe("Schritte warten auf den 1. Januar", pg.is_visible("text=Startet bald"))
+    d = beispiel(); d["ziele"]["s"] = {**ziel("s","Schritte","summe",300000,"Schuh","#f49a86"), "einheit":"Schritte", "ende":"2027-01-31", "reihe":9}
+    for n, w in ((1,12400),(2,6100),(3,15800),(4,8200),(5,11050)): d["eintraege"]["s|2027-01-%02d" % n] = {"w":w,"geaendert":1}
+    pg = seite("2027-01-07T21:00:00", d)
+    pruefe("Rest stimmt, gestern fehlt", pg.is_visible("text=noch 246.450") and pg.is_visible("text=1 Tag noch nicht eingetragen"))
+    pg.click("[aria-label='Schritte eintragen']"); pg.fill("#tag-2027-01-06", "9.300"); pg.fill("#tag-2027-01-07", "abc"); pg.click("dialog >> text=Speichern")
+    pruefe("Keine Zahl wird abgelehnt", pg.is_visible("text=Das ist keine Zahl"))
+    pg.fill("#tag-2027-01-07", "10250"); bild(pg, "14-eintragen"); pg.click("dialog >> text=Speichern")
+    pruefe("Heute und gestern abgezogen", pg.is_visible("text=noch 226.900") and pg.is_visible("text=Nötig: 9.455 am Tag"))
+    bild(pg, "15-schritte-heute"); pg.click(".ziel-info >> text=Schritte"); bild(pg, "16-schritte-detail"); pruefe("Plan wird angezeigt", pg.is_visible("text=vor dem Plan"))
+    pg.click("[aria-label^='Samstag, 2. Januar']"); pg.fill("[aria-label=Menge]", "7000"); pg.press("[aria-label=Menge]", "Enter"); pruefe("Alter Tag änderbar", pg.is_visible("text=226.000"))
+    pg.click("text=Zurück"); pg.click("nav >> text=Auswertung"); pg.click(".liste >> text=Schritte"); bild(pg, "17-schritte-auswertung"); pruefe("Auswertung zeigt Summe", pg.is_visible("text=74.000 von 300.000"))
+    pg = seite("2027-01-07T21:00:00", d, breite=320, hoehe=568); pg.click(".ziel-info >> text=Schritte"); pruefe("Schritte bei 320 px", pg.evaluate("document.querySelector('.blatt-inhalt').scrollWidth<=320"))
+    pg = seite("2027-02-02T10:00:00", d); pruefe("Nach dem Ende sichtbar statt verschwunden", pg.is_visible("text=beendet")); pruefe("Keine Fehler (8)", not pg.fehler)
+
     # 6. Offline-Start über den Service Worker, fremder Speicher bleibt
     c = b.new_context(); pg = c.new_page(); pg.goto(URL); pg.evaluate("caches.open('essensplan-v98')")
     pg.evaluate("navigator.serviceWorker.ready"); pg.wait_for_timeout(800); c.set_offline(True); pg.reload()

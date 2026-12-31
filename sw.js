@@ -1,7 +1,7 @@
 // Mit Netz immer die neueste Version, ohne Netz aus dem Zwischenspeicher.
 // Bei jeder Änderung die Nummer erhöhen. Der Vorsatz "vorsaetze-" ist wichtig:
 // MealMap liegt auf derselben Adresse, dessen Speicher darf hier nicht gelöscht werden.
-const VERSION = "vorsaetze-v2";
+const VERSION = "vorsaetze-v3";
 const DATEIEN = ["./", "index.html", "style.css", "config.js", "supabase.js", "logik.js", "app.js", "manifest.webmanifest", "app-icon.svg", "app-icon-180.png", "app-icon-192.png", "app-icon-512.png"];
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(DATEIEN.map((d) => new Request(d, { cache: "reload" })))));
