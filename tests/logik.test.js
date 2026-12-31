@@ -82,3 +82,28 @@ test("Prüfen: Müll fliegt raus", () => {
   assert.equal(Object.keys(L.pruefen(d).eintraege).length, 1);
   assert.equal(L.pruefen({}), null);
 });
+
+test("Erinnerung: nur wenn offen, passend zur Messart", () => {
+  const t = "2027-01-07"; // Donnerstag
+  let z = ziel({ erinnern: "22:00" });
+  assert.equal(L.erinnerung(daten(z, reihe("2027-01-01", "2027-01-06")), z, t), "Heute durchgehalten? Dann hak Tag 7 ab.");
+  assert.equal(L.erinnerung(daten(z, { [t]: 1 }), z, t), null);
+  assert.equal(L.erinnerung(daten(z, { [t]: -1 }), z, t), null);
+  z = ziel({ art: "taeglich", tage: [1, 1, 1, 0, 1, 1, 1] });
+  assert.equal(L.erinnerung(daten(z, {}), z, t), null);
+  assert.ok(L.erinnerung(daten(z, {}), z, "2027-01-08"));
+  assert.equal(L.erinnerung(daten(z, {}), z, "2026-12-31"), null);
+  z = ziel({ art: "woche", ziel: 3 });
+  assert.match(L.erinnerung(daten(z, { "2027-01-04": 1, "2027-01-05": 1 }), z, t), /^2 von 3/);
+  assert.equal(L.erinnerung(daten(z, reihe("2027-01-04", "2027-01-06")), z, t), null);
+  z = ziel({ art: "menge", ziel: 2, einheit: "Liter" });
+  assert.equal(L.erinnerung(daten(z, { [t]: 1.5 }), z, t), "Noch 0,5 Liter bis zum Ziel.");
+});
+
+test("Erinnerung: Uhrzeit, Verspätung, beendete Ziele", () => {
+  const z = ziel({ erinnern: "09:00" }), d = daten(z, {}), n = (u) => L.faelligeErinnerungen(d, "2027-01-07", u).length;
+  assert.deepEqual([n("08:59"), n("09:00"), n("09:30"), n("09:31")], [0, 1, 1, 0]);
+  z.beendet = "2027-01-06"; assert.equal(n("09:00"), 0);
+  z.beendet = null; z.erinnern = null; assert.equal(n("09:00"), 0);
+  z.erinnern = "99:99"; assert.equal(n("09:00"), 0);
+});

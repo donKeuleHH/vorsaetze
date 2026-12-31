@@ -105,6 +105,44 @@ with sync_playwright() as p:
     pruefe("Hochgeladen wird der gemischte Stand", hoch and {"neu","a"} <= set(hoch[-1]["daten"]["ziele"]) and hoch[-1]["user_id"] == "u1")
     pruefe("Keine Fehler (5)", not pg.fehler); print(pg.fehler)
 
+    # 7. Erinnerungen: Mitteilungen und Supabase sind nachgestellt
+    STUB = """(()=>{let abo=null;window.__erlaubt='default';
+      const neu=()=>({endpoint:'https://push.example/1',toJSON(){return{endpoint:this.endpoint,keys:{p256dh:'p',auth:'a'}}},unsubscribe:async()=>{abo=null;return true}});
+      const reg={pushManager:{getSubscription:async()=>abo,subscribe:async(o)=>{window.__key=o.applicationServerKey.length;return abo=neu()}}};
+      Object.defineProperty(navigator,'serviceWorker',{value:{ready:Promise.resolve(reg),register:async()=>reg,addEventListener(){},controller:null}});
+      window.PushManager=window.PushManager||function(){};
+      window.Notification={get permission(){return window.__erlaubt},requestPermission:async()=>(window.__erlaubt='granted')};})()"""
+    c = b.new_context(viewport={"width":390,"height":844}, locale="de-DE", timezone_id="Europe/Berlin", has_touch=True, is_mobile=True)
+    pg = c.new_page(); pg.fehler = []; pg.on("pageerror", lambda f: pg.fehler.append(str(f))); pg.clock.install(time="2027-01-28T20:00:00"); pg.add_init_script(STUB)
+    pg.add_init_script("if(!localStorage.getItem('vorsaetze.daten'))localStorage.setItem('vorsaetze.daten',%s)" % json.dumps(json.dumps(beispiel())))
+    rufe = []
+    def server2(r):
+        q = r.request
+        if q.method == "OPTIONS": return r.fulfill(status=200, headers=kopf)
+        if "/token" in q.url: return r.fulfill(json={"access_token":"a.b.c","token_type":"bearer","expires_in":3600,"expires_at":1801170000,"refresh_token":"r","user":{"id":"u1","email":"test@example.com","aud":"authenticated"}}, headers=kopf)
+        if "/functions/" in q.url: rufe.append(("test", None)); return r.fulfill(json={"handys":1,"gesendet":1}, headers=kopf)
+        if "push_abos" in q.url: rufe.append((q.method, json.loads(q.post_data) if q.post_data else None)); return r.fulfill(status=201, headers=kopf)
+        if "vorsaetze_daten" in q.url and q.method == "POST": rufe.append(("stand", json.loads(q.post_data)))
+        return r.fulfill(json=[], headers=kopf) if q.method == "GET" else r.fulfill(status=201, headers=kopf)
+    pg.route("https://*.supabase.co/**", server2); pg.goto(URL)
+    pg.click("#zahnrad"); pruefe("Ohne Anmeldung keine Erinnerungen", pg.is_visible("text=Melde dich zuerst an"))
+    pg.fill("#mail", "test@example.com"); pg.fill("#pw", "test"); pg.click("button >> text=Anmelden"); pg.wait_for_selector("text=Synchron")
+    pg.click("text=Mitteilungen einschalten"); pg.wait_for_selector("text=Testmitteilung schicken")
+    ab = [x[1] for x in rufe if x[0] == "POST"]
+    pruefe("Handy angemeldet mit Zeitzone und Schlüssel", ab and ab[-1]["zeitzone"] == "Europe/Berlin" and ab[-1]["user_id"] == "u1" and pg.evaluate("window.__key") == 65)
+    pg.click("[aria-label='Erinnerung für Kein Alkohol']")
+    pruefe("Vorschlag 22:00 beim Einschalten", pg.input_value("[aria-label='Uhrzeit für Kein Alkohol']") == "22:00")
+    pg.fill("[aria-label='Uhrzeit für Kein Alkohol']", "21:15"); pg.clock.run_for(3000); pg.wait_for_timeout(400)
+    st = [x[1] for x in rufe if x[0] == "stand"]
+    pruefe("Eigene Uhrzeit landet auf dem Server", st and st[-1]["daten"]["ziele"]["a"].get("erinnern") == "21:15")
+    pg.evaluate("document.activeElement.blur()"); pg.evaluate("document.querySelector('.blatt-inhalt').scrollTop=0"); bild(pg, "11-erinnerungen")
+    pg.click("text=Testmitteilung schicken"); pg.wait_for_selector("text=Testmitteilung ist unterwegs"); pruefe("Testmitteilung wird angefordert", ("test", None) in rufe)
+    pg.click("text=Zurück"); pg.click(".ziel-info >> text=Sport"); pg.click("text=Bearbeiten"); pg.click("[aria-label='Erinnerung für Sport']"); pg.fill("[aria-label='Uhrzeit für Sport']", "17:30")
+    pg.locator(".erinnern").scroll_into_view_if_needed(); bild(pg, "12-formular-erinnerung"); pg.click("text=Änderungen speichern"); pg.click("text=Bearbeiten")
+    pruefe("Uhrzeit im Formular gespeichert", pg.input_value("[aria-label='Uhrzeit für Sport']") == "17:30")
+    pg.click("text=Abbrechen"); pg.click("#zahnrad"); pg.click("text=Mitteilungen ausschalten"); pg.wait_for_selector("text=Mitteilungen einschalten")
+    pruefe("Ausschalten meldet das Handy ab", any(x[0] == "DELETE" for x in rufe)); pruefe("Keine Fehler (7)", not pg.fehler); print(pg.fehler)
+
     # 6. Offline-Start über den Service Worker, fremder Speicher bleibt
     c = b.new_context(); pg = c.new_page(); pg.goto(URL); pg.evaluate("caches.open('essensplan-v98')")
     pg.evaluate("navigator.serviceWorker.ready"); pg.wait_for_timeout(800); c.set_offline(True); pg.reload()

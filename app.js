@@ -23,6 +23,8 @@ const ARTEN = [
   ["weglassen", "Weglassen", "x Tage ohne"], ["taeglich", "Abhaken", "an festen Tagen"],
   ["woche", "Pro Woche", "x Mal, Tage egal"], ["menge", "Menge am Tag", "Liter, Seiten, Schritte"]
 ];
+// Vorschlag, wenn eine Erinnerung eingeschaltet wird
+const VORSCHLAG = { weglassen: "22:00", taeglich: "09:00", woche: "18:00", menge: "16:00" };
 const IDEEN = [
   { name: "Kein Alkohol", art: "weglassen", ziel: 60, icon: "Glas", farbe: FARBEN.Salbei },
   { name: "Frühstücksroutine", art: "taeglich", ziel: 1, icon: "Tasse", farbe: FARBEN.Bernstein },
@@ -342,7 +344,8 @@ function formular(id, vorlage) {
     if (!f.id) { f.id = neueId(); f.reihe = Date.now(); }
     f.geaendert = Date.now(); daten.ziele[f.id] = f;
     blattZu(); geaendert();
-    if (alt) detail(f.id);
+    if (f.erinnern && pushStand !== "an") { einstellungen(); melden("Schalte noch die Mitteilungen ein."); }
+    else if (alt) detail(f.id);
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { /* nur ein Wunsch an den Browser */ }
   }
   function malen() {
@@ -375,6 +378,8 @@ function formular(id, vorlage) {
         el("button", { type: "button", "aria-pressed": druck(f.art === a), tipp: () => { if (f.art !== a) { f.art = a; f.ziel = { weglassen: 30, taeglich: 1, woche: 3, menge: 1 }[a]; malen(); } } }, el("strong", {}, titel), el("small", {}, text))))),
       wert,
       el("div", { class: "feld" }, el("label", { for: "start" }, "Start"), startfeld),
+      el("div", { class: "feld" }, el("h2", {}, "Erinnerung"), el("div", { class: "erinnern" }, el("span", { class: "mitte" }, "Erinnern, wenn noch offen"),
+        zeitwahl(f.erinnern, VORSCHLAG[f.art], f.name || "Ziel", (u) => { f.erinnern = u; }))),
       el("div", { class: "feld" }, el("h2", {}, "Symbol und Farbe"),
         el("div", { class: "icons" }, Object.keys(ICONS).map((n) => el("button", { type: "button", "aria-label": n, "aria-pressed": druck(f.icon === n), tipp: () => { f.icon = n; malen(); } }, bild(ICONS[n])))),
         el("div", { class: "farben" }, Object.entries(FARBEN).map(([n, w]) => el("button", { type: "button", "aria-label": n, "aria-pressed": druck(f.farbe === w), stil: "--w:" + w, tipp: () => { f.farbe = w; malen(); } })))),
@@ -384,12 +389,86 @@ function formular(id, vorlage) {
   malen();
 }
 
+/* ---------- Erinnerungen ---------- */
+// Schalter mit Uhrzeit; zeichnet nichts neu, damit das Zeitrad des iPhones offen bleibt.
+function zeitwahl(wert, vorschlag, name, aendern) {
+  let an = !!wert, letzte = wert || vorschlag;
+  const zeit = el("input", { class: "zeit", type: "time", "aria-label": "Uhrzeit für " + name }); zeit.value = letzte; zeit.hidden = !an;
+  zeit.addEventListener("change", () => { if (zeit.value) { letzte = zeit.value.slice(0, 5); aendern(letzte); } else zeit.value = letzte; });
+  const schalter = el("button", { class: "schalter", type: "button", role: "switch", "aria-checked": an ? "true" : "false", "aria-label": "Erinnerung für " + name, tipp: () => {
+    an = !an; schalter.setAttribute("aria-checked", an ? "true" : "false"); zeit.hidden = !an; aendern(an ? letzte : null);
+  } }, el("i"));
+  return el("span", { class: "zeitwahl" }, zeit, schalter);
+}
+let pushStand = "", pushGemeldet = false; // "", "nicht", "blockiert", "aus", "an"
+const pushGeht = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const swBereit = () => Promise.race([navigator.serviceWorker.ready, new Promise((_, nein) => setTimeout(() => nein(new Error("Die App ist noch nicht bereit. Starte sie einmal neu.")), 5000))]);
+function pushSchluessel() {
+  const t = KONFIG.pushKey.replace(/-/g, "+").replace(/_/g, "/");
+  return Uint8Array.from(atob(t + "=".repeat((4 - (t.length % 4)) % 4)), (c) => c.charCodeAt(0));
+}
+async function aboMelden(abo) {
+  const j = abo.toJSON();
+  const a = await sb.from("push_abos").upsert({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, user_id: sitzung.user.id, zeitzone: Intl.DateTimeFormat().resolvedOptions().timeZone || "Europe/Berlin" });
+  if (a.error) throw new Error("Dein Handy ließ sich nicht anmelden. Bist du online?");
+  pushGemeldet = true;
+}
+async function pushPruefen() {
+  let s = "aus";
+  if (!pushGeht()) s = "nicht";
+  else if (Notification.permission === "denied") s = "blockiert";
+  else if (Notification.permission === "granted" && sitzung) {
+    try {
+      const abo = await (await swBereit()).pushManager.getSubscription();
+      if (abo) { s = "an"; if (!pushGemeldet) await aboMelden(abo); }
+    } catch (f) { /* offline: beim nächsten Öffnen wieder */ }
+  }
+  if (s !== pushStand) { pushStand = s; einstellungenNeu(); }
+}
+async function pushAn() {
+  try {
+    const ja = await Notification.requestPermission();
+    if (ja === "granted") {
+      const pm = (await swBereit()).pushManager;
+      await aboMelden((await pm.getSubscription()) || (await pm.subscribe({ userVisibleOnly: true, applicationServerKey: pushSchluessel() })));
+      pushStand = "an"; melden("Mitteilungen sind an.");
+    } else pushStand = ja === "denied" ? "blockiert" : "aus";
+  } catch (f) { melden(f.message || "Das hat nicht geklappt."); }
+  einstellungenNeu();
+}
+async function pushAus() {
+  try {
+    const abo = await (await swBereit()).pushManager.getSubscription();
+    if (abo) { await sb.from("push_abos").delete().eq("endpoint", abo.endpoint); await abo.unsubscribe(); }
+  } catch (f) { /* ohne Abo gibt es nichts abzumelden */ }
+  pushStand = "aus"; pushGemeldet = false; einstellungenNeu();
+}
+async function pushTest() {
+  let a; try { a = await sb.functions.invoke("erinnern", { body: { test: true } }); } catch (f) { a = { error: f }; }
+  melden(a.error ? "Der Test hat nicht geklappt. Bist du online?" : a.data.gesendet ? "Testmitteilung ist unterwegs." : "Die Mitteilung kam nicht durch. Schalte sie einmal aus und wieder ein.");
+}
+function erinnerungsKarte() {
+  const kopf = (t) => el("p", { stil: "margin-bottom:14px" }, t), teile = [];
+  if (!sitzung) teile.push(kopf("Melde dich zuerst an, dann kann dich die App erinnern."));
+  else if (pushStand === "nicht") teile.push(kopf("Mitteilungen gehen nur, wenn du die App über das Symbol auf dem Homebildschirm startest."));
+  else if (pushStand === "blockiert") teile.push(kopf("Mitteilungen sind blockiert. Erlaube sie in den iPhone-Einstellungen unter „Mitteilungen“ für „Vorsätze“."));
+  else if (pushStand === "an") teile.push(kopf("Du bekommst nur eine Mitteilung, wenn noch etwas offen ist."));
+  else teile.push(kopf("Damit dich die App erinnern kann, musst du Mitteilungen einmal erlauben."), el("button", { class: "knopf voll", type: "button", stil: "margin-bottom:14px", tipp: pushAn }, "Mitteilungen einschalten"));
+  if (sitzung) {
+    for (const z of zieleAlle().filter((x) => !x.beendet)) teile.push(el("div", { class: "erinnern", f: z.farbe }, el("span", { stil: "color:var(--f)" }, bild(icon(z), 22)), el("span", { class: "mitte" }, z.name),
+      zeitwahl(z.erinnern, VORSCHLAG[z.art], z.name, (u) => { const x = daten.ziele[z.id]; x.erinnern = u; x.geaendert = Date.now(); sichern(); abgleichBald(); })));
+    if (pushStand === "an") teile.push(el("button", { class: "knopf still", type: "button", stil: "margin-top:14px", tipp: pushTest }, "Testmitteilung schicken"),
+      el("button", { class: "knopf still", type: "button", tipp: pushAus }, "Mitteilungen ausschalten"));
+  }
+  return el("section", { class: "karte" }, el("h2", {}, "Erinnerungen"), teile);
+}
+
 /* ---------- Einstellungen: Konto und Sicherungsdatei ---------- */
 function einstellungen() {
   const inhalt = blatt("Einstellungen", "Zurück");
   blattNeu = () => {
     const teile = [];
-    if (sb) teile.push(kontoKarte());
+    if (sb) teile.push(erinnerungsKarte(), kontoKarte());
     const datei = el("input", { type: "file", accept: "application/json,.json", hidden: true });
     datei.addEventListener("change", async () => {
       let neu = null; try { neu = L.pruefen(JSON.parse(await datei.files[0].text())); } catch (f) { /* unten gemeldet */ }
@@ -404,6 +483,7 @@ function einstellungen() {
     inhalt.replaceChildren(...teile);
   };
   blattNeu();
+  if (sb) pushPruefen();
 }
 async function sicherungTeilen() {
   const datei = new File([JSON.stringify(daten)], "vorsaetze-" + heute() + ".json", { type: "application/json" });
@@ -417,7 +497,7 @@ function kontoKarte() {
   if (sitzung) {
     const text = { ok: "Synchron", laeuft: "Abgleich läuft …", offline: "Offline. Wird nachgeholt.", fehler: "Der Abgleich klappt gerade nicht. Deine Daten sind auf dem Gerät gesichert." }[abgleichStand] || "";
     return el("section", { class: "karte" }, el("h2", {}, "Konto"), el("p", {}, sitzung.user.email), el("p", { stil: "margin-bottom:14px" }, text),
-      el("button", { class: "knopf still", type: "button", tipp: async () => { await sb.auth.signOut({ scope: "local" }); } }, "Abmelden"));
+      el("button", { class: "knopf still", type: "button", tipp: async () => { if (pushStand === "an") await pushAus(); await sb.auth.signOut({ scope: "local" }); } }, "Abmelden"));
   }
   const mail = el("input", { class: "eingabe", type: "email", id: "mail", autocomplete: "username" }), pw = el("input", { class: "eingabe", type: "password", id: "pw", autocomplete: "current-password" });
   const fehler = el("p", { class: "fehler", role: "alert", hidden: true }), knopf = el("button", { class: "knopf voll", type: "submit" }, "Anmelden");
@@ -434,7 +514,12 @@ function kontoKarte() {
 /* ---------- Abgleich mit Supabase (nur wenn config.js ausgefüllt ist) ---------- */
 let sb = null, sitzung = null, abgleichStand = "", abgleichUhr = null, abgleichLaeuft = false, nochmal = false;
 function abgleichBald() { if (sitzung) { clearTimeout(abgleichUhr); abgleichUhr = setTimeout(abgleichen, 1200); } }
-function stand(s) { abgleichStand = s; if (blattNeu && $(".blatt-kopf h1").textContent === "Einstellungen") blattNeu(); }
+function stand(s) { abgleichStand = s; einstellungenNeu(); }
+// Nicht neu zeichnen, solange ein Feld (etwa das Zeitrad) offen ist.
+function einstellungenNeu() {
+  const a = document.activeElement;
+  if (blattNeu && $(".blatt-kopf h1").textContent === "Einstellungen" && !(a && a.tagName === "INPUT")) blattNeu();
+}
 async function abgleichen() {
   if (!sb || !sitzung) return;
   if (abgleichLaeuft) { nochmal = true; return; }
@@ -466,7 +551,7 @@ $("#zahnrad").addEventListener("click", einstellungen);
 document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => { ansicht = b.dataset.ziel; $("#inhalt").scrollTop = 0; zeichnen(); }));
 let gezeichnetAm = heute();
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState !== "visible") return;
+  if (document.visibilityState !== "visible") { abgleichen(); return; } // vor dem Schließen noch hochladen, sonst erinnert der Server zu viel
   if (gezeichnetAm !== heute()) { gezeichnetAm = heute(); const n = new Date(); monatJ = n.getFullYear(); monatM = n.getMonth(); zeichnen(); }
   abgleichen();
 });
@@ -474,7 +559,7 @@ setInterval(() => { if (gezeichnetAm !== heute()) { gezeichnetAm = heute(); zeic
 window.addEventListener("online", abgleichen);
 if (KONFIG.url && KONFIG.key && window.supabase) {
   sb = window.supabase.createClient(KONFIG.url, KONFIG.key, { auth: { storageKey: "vorsaetze-auth", persistSession: true, autoRefreshToken: true } });
-  sb.auth.onAuthStateChange((_, s) => { const neu = !!s !== !!sitzung; sitzung = s; if (neu) { if (blattNeu) blattNeu(); setTimeout(abgleichen, 0); } });
+  sb.auth.onAuthStateChange((_, s) => { const neu = !!s !== !!sitzung; sitzung = s; if (neu) { if (blattNeu) blattNeu(); setTimeout(() => { abgleichen(); pushPruefen(); }, 0); } });
 }
 zeichnen();
 

@@ -95,6 +95,31 @@
     return f.length ? f.filter((z) => erledigt(daten, z, tag)).length / f.length : null;
   }
 
+  /* Text der Erinnerung für einen Tag, null wenn nichts offen ist. */
+  function erinnerung(daten, z, tag) {
+    if (z.geloescht || z.beendet || !faellig(z, tag) || erledigt(daten, z, tag)) return null;
+    const zahl = (n) => String(Math.round(n * 100) / 100).replace(".", ",");
+    if (z.art === "weglassen") return wert(daten, z, tag) < 0 ? null : "Heute durchgehalten? Dann hak Tag " + (serie(daten, z, tag).aktuell + 1) + " ab.";
+    if (z.art === "woche") {
+      const n = woche(daten, z, tag).length;
+      return n >= z.ziel ? null : n + " von " + z.ziel + " diese Woche. Geht heute noch was?";
+    }
+    if (z.art === "menge") return "Noch " + zahl(z.ziel - wert(daten, z, tag)) + (z.einheit ? " " + z.einheit : "") + " bis zum Ziel.";
+    return "Schon erledigt? Dann kurz abhaken.";
+  }
+  /* Alles, woran um diese Uhrzeit erinnert werden soll. Bis zu 30 Minuten Verspätung werden aufgeholt. */
+  function faelligeErinnerungen(daten, tag, zeit) {
+    const min = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5)), liste = [];
+    for (const z of Object.values(daten.ziele)) {
+      if (typeof z.erinnern !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(z.erinnern)) continue;
+      const seit = min(zeit) - min(z.erinnern);
+      if (seit < 0 || seit > 30) continue;
+      const text = erinnerung(daten, z, tag);
+      if (text) liste.push({ id: z.id, uhrzeit: z.erinnern, titel: z.name, text });
+    }
+    return liste;
+  }
+
   /* Zwei Stände zusammenführen: pro Ziel und pro Eintrag gewinnt die neuere Änderung. */
   function mischen(a, b) {
     const m = leer();
@@ -125,6 +150,6 @@
     return m;
   }
 
-  const L = { iso, datum, plus, wochentag, montag, leer, wert, faellig, erledigt, serie, woche, monatstage, monat, schwacherTag, tagesanteil, mischen, pruefen };
+  const L = { iso, datum, plus, wochentag, montag, leer, wert, faellig, erledigt, serie, woche, monatstage, monat, schwacherTag, tagesanteil, erinnerung, faelligeErinnerungen, mischen, pruefen };
   if (typeof module !== "undefined" && module.exports) module.exports = L; else wurzel.Logik = L;
 })(typeof window !== "undefined" ? window : globalThis);
