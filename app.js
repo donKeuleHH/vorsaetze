@@ -136,6 +136,115 @@ function eintragen(z) {
   document.body.append(d); d.showModal();
 }
 
+/* ---------- Challenge ---------- */
+// Den Stand rechnet der Server aus; hier wird er nur gelesen und fürs Offline-Öffnen gemerkt.
+const merken = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (f) { /* nur Komfort */ } };
+const gemerkt = (k, sonst) => { try { return JSON.parse(localStorage.getItem(k)) || sonst; } catch (f) { return sonst; } };
+let staende = gemerkt("vorsaetze.challenge", []);
+async function challengeLaden() {
+  const a = await sb.from("challenge_stand").select("*");
+  if (a.error || !Array.isArray(a.data)) return;
+  if (JSON.stringify(a.data) !== JSON.stringify(staende)) { staende = a.data; merken("vorsaetze.challenge", staende); zeichnenWennFrei(); }
+}
+const mitspieler = (z) => staende.filter((s) => s.challenge === z.challenge && (!sitzung || s.user_id !== sitzung.user.id));
+function vergleich(z) {
+  const beste = mitspieler(z).sort((a, b) => b.geschafft - a.geschafft)[0];
+  if (!beste) return "Wartet auf Mitspieler";
+  const d = Math.round(L.gesamt(daten, z, heute()).geschafft - beste.geschafft);
+  return d === 0 ? "Gleichstand mit " + beste.person : d > 0 ? "Du führst mit " + zahl(d) + " vor " + beste.person : beste.person + " führt mit " + zahl(-d);
+}
+function nameFragen(titel, text, knopf) {
+  return new Promise((fertig) => {
+    let name = null;
+    const f = el("input", { class: "eingabe", type: "text", maxlength: 30, id: "person", autocomplete: "given-name" });
+    f.value = gemerkt("vorsaetze.person", "");
+    const d = el("dialog", { "aria-label": titel }, el("form", {}, el("h2", {}, titel), el("p", {}, text),
+      el("div", { class: "feld" }, el("label", { for: "person" }, "Dein Vorname"), f),
+      el("button", { class: "knopf voll", type: "submit" }, knopf), el("button", { class: "knopf still", type: "button", tipp: () => d.close() }, "Abbrechen")));
+    d.querySelector("form").addEventListener("submit", (e) => { e.preventDefault(); if (!f.value.trim()) return; name = f.value.trim(); merken("vorsaetze.person", name); d.close(); });
+    d.addEventListener("close", () => { d.remove(); fertig(name); });
+    document.body.append(d); d.showModal();
+  });
+}
+async function challengeStarten(z) {
+  const name = await nameFragen("Challenge starten", "Alle mit einem Konto in dieser App bekommen eine Einladung. Sie sehen nur deinen Namen und deinen Gesamtstand.", "Starten");
+  if (name) { Object.assign(daten.ziele[z.id], { challenge: "ch-" + neueId(), person: name, geaendert: Date.now() }); geaendert(); melden("Die Challenge steht."); }
+}
+async function challengeAnnehmen(s) {
+  const name = await nameFragen("Mitmachen", s.person + " sieht nur deinen Namen und deinen Gesamtstand.", "Bin dabei");
+  if (!name) return;
+  // Wer sich dasselbe Ziel schon selbst angelegt hat, behält es samt Einträgen.
+  const da = zieleAlle().find((z) => z.art === "summe" && !z.challenge && !z.beendet && z.start === s.start && z.ende === s.ende && Number(z.ziel) === Number(s.ziel));
+  const id = da ? da.id : neueId();
+  daten.ziele[id] = Object.assign(da || { id, name: s.ziel_name, art: "summe", ziel: Number(s.ziel), einheit: s.einheit, tage: [1, 1, 1, 1, 1, 1, 1], start: s.start, ende: s.ende, reihe: Date.now(),
+    icon: ICONS[s.icon] ? s.icon : "Schuh", farbe: Object.values(FARBEN).includes(s.farbe) ? s.farbe : FARBEN.Koralle }, { challenge: s.challenge, person: name, geaendert: Date.now() });
+  geaendert(); melden("Du bist dabei!");
+}
+function einladungen() {
+  const meine = new Set(Object.values(daten.ziele).map((z) => z.challenge).filter(Boolean)), nein = gemerkt("vorsaetze.nein", []), gesehen = new Set();
+  return staende.filter((s) => sitzung && s.user_id !== sitzung.user.id && s.ende >= heute() && !meine.has(s.challenge) && !nein.includes(s.challenge) && !gesehen.has(s.challenge) && gesehen.add(s.challenge)).map((s) =>
+    el("section", { class: "karte" }, el("h2", {}, s.person + " fordert dich heraus"),
+      el("p", { stil: "margin-bottom:14px" }, zahl(Number(s.ziel)) + " " + s.einheit + " vom " + kurzesDatum(s.start) + " bis " + kurzesDatum(s.ende) + ". Machst du mit?"),
+      el("button", { class: "knopf voll", type: "button", tipp: () => challengeAnnehmen(s) }, "Mitmachen"),
+      el("button", { class: "knopf still", type: "button", tipp: () => { merken("vorsaetze.nein", nein.concat(s.challenge)); zeichnen(); } }, "Nein danke")));
+}
+function challengeKarte(z) {
+  if (!sb || (z.beendet && !z.challenge)) return null;
+  if (!z.challenge) return el("section", { class: "karte" }, el("h2", {}, "Challenge"), el("p", { stil: "margin-bottom:14px" }, sitzung ? "Fordere jemanden heraus, dasselbe Ziel zu schaffen. Jeder zählt für sich, ihr seht gegenseitig den Stand." : "Melde dich in den Einstellungen an, dann kannst du jemanden herausfordern."),
+    sitzung ? el("button", { class: "knopf voll", type: "button", tipp: () => challengeStarten(z) }, "Challenge starten") : null);
+  const alle = [{ person: z.person + " (du)", geschafft: L.gesamt(daten, z, heute()).geschafft, ziel: z.ziel, ich: true }].concat(mitspieler(z)).sort((a, b) => b.geschafft - a.geschafft);
+  return el("section", { class: "karte", f: z.farbe }, el("h2", {}, "Challenge"), el("p", { stil: "margin-bottom:12px" }, vergleich(z)),
+    alle.map((s) => el("div", { class: "spieler" + (s.ich ? " ich" : "") }, el("div", { class: "ziel-zeile" }, el("strong", {}, s.person), el("span", {}, zahl(Number(s.geschafft)) + " · " + Math.floor((s.geschafft / s.ziel) * 100) + " %")),
+      el("span", { class: "balken" }, el("i", {}, el("b", { stil: "width:" + Math.min(100, Math.round((s.geschafft / s.ziel) * 100)) + "%" }))))));
+}
+
+/* ---------- Schritte aus Health ---------- */
+function healthKarte(z) {
+  return el("section", { class: "karte" }, el("h2", {}, "Schritte aus Health"), el("p", { stil: "margin-bottom:14px" }, "Ein Kurzbefehl auf deinem iPhone kann die Schritte für dich eintragen."),
+    el("button", { class: "knopf still", type: "button", tipp: () => healthAnleitung(z.id) }, "Einrichten"));
+}
+function healthAnleitung(id) {
+  const inhalt = blatt("Health verbinden", "Zurück"), schluessel = () => gemerkt("vorsaetze.health", {})[id];
+  let zuletzt = "";
+  const adresse = () => KONFIG.url + "/functions/v1/schritte?k=" + schluessel();
+  async function neu() {
+    if (schluessel() && !(await fragen("Neuen Link erstellen?", "Der alte hört dann auf zu funktionieren. Du musst den neuen im Kurzbefehl eintragen.", "Neu erstellen"))) return;
+    await abgleichen();
+    let a; try { a = await sb.rpc("health_link_neu", { p_ziel: id }); } catch (f) { a = { error: f }; }
+    if (a.error || !a.data) { melden("Das hat nicht geklappt. Bist du online?"); return; }
+    merken("vorsaetze.health", Object.assign(gemerkt("vorsaetze.health", {}), { [id]: a.data })); malen();
+  }
+  async function kopieren() {
+    try { await navigator.clipboard.writeText(adresse()); melden("Link kopiert."); } catch (f) { const e = inhalt.querySelector("#link"); if (e) { e.focus(); e.select(); } melden("Halte den Link gedrückt und kopier ihn."); }
+  }
+  const schritt = (n, titel, ...text) => el("li", {}, el("strong", {}, titel), text.map((t) => el("p", {}, t)));
+  function malen() {
+    const k = schluessel(), link = k ? el("input", { class: "eingabe", id: "link", readonly: true, "aria-label": "Dein Link" }) : null;
+    if (link) link.value = adresse();
+    inhalt.replaceChildren(
+      el("section", { class: "karte" }, el("h2", {}, "Was hier passiert"),
+        el("p", {}, "Diese App darf Health nicht lesen, Apples App „Kurzbefehle“ schon. Der Kurzbefehl holt deine Schritte der letzten Tage aus Health und schickt sie an deinen persönlichen Link. Dort werden sie in dieses Ziel eingetragen."),
+        el("p", { stil: "margin-top:8px" }, "Verschickt werden nur Datum und Schrittzahl. Der Link kann nur Schritte eintragen und nichts auslesen. Behalte ihn trotzdem für dich.")),
+      el("section", { class: "karte" }, el("h2", {}, "Dein Link"), zuletzt ? el("p", { stil: "margin-bottom:12px" }, zuletzt) : null, link,
+        k ? el("button", { class: "knopf voll", type: "button", stil: "margin-top:12px", tipp: kopieren }, "Link kopieren") : null,
+        el("button", { class: "knopf " + (k ? "still" : "voll"), type: "button", tipp: neu }, k ? "Neuen Link erstellen" : "Link erstellen")),
+      el("section", { class: "karte" }, el("h2", {}, "Kurzbefehl bauen"), el("ol", { class: "schritte" },
+        schritt(1, "Neuer Kurzbefehl", "App „Kurzbefehle“ öffnen, oben auf Plus tippen und ihn „Schritte senden“ nennen."),
+        schritt(2, "Aktion „Health-Messungen suchen“", "Typ: Schritte. Filter: Startdatum ist in den letzten 3 Tagen. Aufklappen und bei „Gruppieren nach“ Tag wählen.", "Trägst du auch eine Apple Watch? Dann füg den Filter „Quelle ist“ mit deiner Watch hinzu, sonst zählen Schritte doppelt."),
+        schritt(3, "Aktion „Inhalte von URL abrufen“", "Den kopierten Link als URL einsetzen. Aufklappen: Methode POST, Anfragetext JSON."),
+        schritt(4, "Zwei Felder vom Typ Text", "Schlüssel „tage“: als Wert die Variable „Health-Messungen“ einsetzen, sie antippen und „Startdatum“ wählen.", "Schlüssel „werte“: noch mal „Health-Messungen“, hier „Wert“ wählen."),
+        schritt(5, "Aktion „Ergebnis anzeigen“", "Zeigt die Antwort der App. Jetzt einmal ausführen und den Zugriff auf Health erlauben. Später kannst du diese Aktion löschen."))),
+      el("section", { class: "karte" }, el("h2", {}, "Automatisch ausführen"),
+        el("p", {}, "In „Kurzbefehle“ auf Automation, Plus, dann „App“. Wähl eine App, die du jeden Tag öffnest, dazu „Wird geöffnet“ und „Sofort ausführen“, und als Aktion „Schritte senden“."),
+        el("p", { stil: "margin-top:8px" }, "Eine feste Uhrzeit ist unzuverlässig: Bei gesperrtem iPhone gibt Health nichts heraus.")));
+  }
+  malen();
+  if (schluessel()) sb.from("health_links").select("zuletzt").eq("ziel_id", id).maybeSingle().then((a) => {
+    if (!a.data || !$("#link")) return;
+    zuletzt = a.data.zuletzt ? "Zuletzt empfangen: " + new Date(a.data.zuletzt).toLocaleString("de-DE", { weekday: "short", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) : "Noch nichts empfangen."; malen();
+  }, () => {});
+}
+
 /* ---------- Ansichten ---------- */
 let ansicht = "heute", monatJ, monatM, wahl = null, blattNeu = null;
 { const d = new Date(); monatJ = d.getFullYear(); monatM = d.getMonth(); }
@@ -148,7 +257,7 @@ function zeichnen() {
 
 function zeile(z) {
   const t = heute(), ok = L.erledigt(daten, z, t), w = L.wert(daten, z, t);
-  let text, teile = [ok ? 1 : 0], hinweis = null, tipp = () => setzen(z, t, ok ? 0 : 1), zeichen = P.haken, name = z.name + " heute abhaken", klasse = ok ? " an" : "";
+  let text, teile = [ok ? 1 : 0], hinweis = null, neben = null, tipp = () => setzen(z, t, ok ? 0 : 1), zeichen = P.haken, name = z.name + " heute abhaken", klasse = ok ? " an" : "";
   if (z.art === "weglassen") {
     const s = L.serie(daten, z, t);
     text = s.aktuell >= z.ziel ? "geschafft, Tag " + s.aktuell : s.aktuell + " von " + z.ziel + " Tagen";
@@ -163,6 +272,7 @@ function zeile(z) {
     const g = L.gesamt(daten, z, t);
     text = g.rest ? "noch " + zahl(g.rest) : "geschafft"; teile = [Math.min(1, g.geschafft / z.ziel)];
     if (g.rest) hinweis = g.fehlend ? mehrzahl(g.fehlend, "Tag", "Tage") + " noch nicht eingetragen" : g.vorbei ? "Zeit ist um" : "Nötig: " + zahl(g.noetig) + " am Tag";
+    if (z.challenge) neben = vergleich(z);
     if (!ok) zeichen = P.plus;
     name = z.name + " eintragen"; tipp = () => eintragen(z);
   } else {
@@ -176,6 +286,7 @@ function zeile(z) {
       el("span", { class: "ziel-mitte" },
         el("span", { class: "ziel-zeile" }, el("span", { class: "ziel-name" }, z.name), el("span", { class: "ziel-text" }, text)),
         hinweis ? el("span", { class: "ziel-hinweis" }, hinweis) : null,
+        neben ? el("span", { class: "ziel-hinweis neben" }, neben) : null,
         el("span", { class: "balken" }, teile.map((x) => el("i", {}, el("b", { stil: "width:" + Math.round(x * 100) + "%" })))))),
     el("button", { class: "haken" + klasse, type: "button", "aria-label": name, "aria-pressed": ok ? "true" : "false", tipp }, bild(zeichen, 22, 2.6)));
 }
@@ -196,14 +307,14 @@ function heuteZeichnen() {
   const frei = laeuft.filter((z) => z.art !== "woche" && z.art !== "summe" && !L.faellig(z, t)), bald = aktiv.filter((z) => z.start > t);
   const main = $("#inhalt");
   if (!aktiv.length) {
-    main.replaceChildren(el("section", { class: "karte" }, el("h2", {}, "Was nimmst du dir vor?"),
+    main.replaceChildren(...einladungen(), el("section", { class: "karte" }, el("h2", {}, "Was nimmst du dir vor?"),
       el("p", {}, "Tipp eine Idee an und pass sie an, oder leg über das Plus oben ein eigenes Ziel an."),
       IDEEN.slice(0, 4).map((i) => el("button", { class: "idee", type: "button", tipp: () => formular(null, i) },
         el("span", { class: "ziel-icon", f: i.farbe }, bild(ICONS[i.icon])),
         el("span", {}, el("strong", {}, i.name), el("small", {}, ARTEN.find((a) => a[0] === i.art)[1]))))));
     return;
   }
-  main.replaceChildren(
+  main.replaceChildren(...einladungen(),
     ...gruppe("Täglich", taeglich.filter((z) => L.erledigt(daten, z, t)).length + " von " + taeglich.length + " geschafft", taeglich.map(zeile)),
     ...gruppe("Diese Woche", L.wochentag(t) === 6 ? "nur noch heute" : "noch bis Sonntag", woche.map(zeile)),
     ...gruppe("Gesamtziel", summen.length === 1 ? (summen[0].ende < t ? "beendet" : "bis " + L.datum(summen[0].ende).toLocaleDateString("de-DE", { day: "numeric", month: "long" })) : "", summen.map(zeile)),
@@ -339,6 +450,11 @@ function detail(id) {
           return e;
         }),
         gewaehlt ? tagEditor(z, gewaehlt) : el("p", { class: "kal-text" }, "Tipp einen Tag an, um ihn nachzutragen.")));
+    }
+    if (z.art === "summe") {
+      const c = challengeKarte(z), h = sitzung && /schritt/i.test(z.einheit || "") && !z.beendet ? healthKarte(z) : null;
+      if (z.challenge && c) teile.splice(z.start > heute() ? 1 : 2, 0, c); else if (c) teile.push(c);
+      if (h) teile.push(h);
     }
     teile.push(el("button", { class: "knopf still", type: "button", tipp: async () => {
       if (z.beendet) { z.beendet = null; z.geaendert = Date.now(); geaendert(); melden("Läuft wieder."); return; }
@@ -596,6 +712,7 @@ async function abgleichen() {
       if (b.error) throw b.error;
     }
     stand("ok");
+    await challengeLaden();
   } catch (f) { stand(navigator.onLine === false ? "offline" : "fehler"); }
   abgleichLaeuft = false;
   if (nochmal) { nochmal = false; abgleichBald(); }

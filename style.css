@@ -147,6 +147,20 @@ input[type="date"].eingabe { text-align: left; }
 .plan { margin: 0 4px 14px; text-align: center; font-weight: 600; }
 dialog .feld { margin-bottom: 14px; }
 
+/* Challenge und Health */
+.ziel-hinweis.neben { margin-top: 2px; color: var(--text-leise); }
+.spieler + .spieler { margin-top: 14px; }
+.spieler .ziel-zeile span { font-size: 0.9rem; color: var(--text-leise); white-space: nowrap; }
+.spieler strong { font-weight: 600; overflow-wrap: anywhere; }
+.spieler.ich strong { color: var(--f); }
+.spieler:not(.ich) .balken b { background: #c9d1dc; }
+.spieler .balken i { height: 10px; border-radius: 5px; }
+.schritte { margin: 0; padding: 0; list-style: none; counter-reset: s; }
+.schritte li { position: relative; padding: 0 0 16px 40px; counter-increment: s; }
+.schritte li:last-child { padding-bottom: 0; }
+.schritte li::before { content: counter(s); position: absolute; left: 0; top: 0; width: 28px; height: 28px; border-radius: 50%; background: var(--knopf); font-weight: 700; font-size: 0.9rem; display: flex; align-items: center; justify-content: center; }
+.schritte p { margin-top: 4px; }
+
 /* Erinnerungen */
 .erinnern { display: flex; align-items: center; gap: 12px; min-height: 54px; }
 .feld .erinnern { padding: 4px 14px 4px 16px; background: var(--karte); border: 1px solid var(--linie); border-radius: 16px; }
