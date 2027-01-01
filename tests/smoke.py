@@ -161,7 +161,7 @@ with sync_playwright() as p:
     pg = seite("2027-01-07T21:00:00", d, breite=320, hoehe=568); pg.click(".ziel-info >> text=Schritte"); pruefe("Schritte bei 320 px", pg.evaluate("document.querySelector('.blatt-inhalt').scrollWidth<=320"))
     pg = seite("2027-02-02T10:00:00", d); pruefe("Nach dem Ende sichtbar statt verschwunden", pg.is_visible("text=beendet")); pruefe("Keine Fehler (8)", not pg.fehler)
 
-    # 9. Challenge und Health
+    # 9. Schritte aus Health
     def konto(zeit, daten, reihen, ich="u1"):
         c = b.new_context(viewport={"width":390,"height":844}, locale="de-DE", timezone_id="Europe/Berlin", service_workers="block", has_touch=True, is_mobile=True, permissions=["clipboard-read","clipboard-write"])
         pg = c.new_page(); pg.fehler = []; pg.hoch = []; pg.on("pageerror", lambda f: pg.fehler.append(str(f))); pg.clock.install(time=zeit)
@@ -170,28 +170,23 @@ with sync_playwright() as p:
             q = r.request
             if q.method == "OPTIONS": return r.fulfill(status=200, headers=kopf)
             if "/token" in q.url: return r.fulfill(json={"access_token":"a.b.c","token_type":"bearer","expires_in":3600,"expires_at":1801170000,"refresh_token":"r","user":{"id":ich,"email":"test@example.com","aud":"authenticated"}}, headers=kopf)
-            if "challenge_stand" in q.url: return r.fulfill(json=reihen, headers=kopf)
+            if "challenge" in q.url: pg.fehler.append("Challenge wird noch abgefragt")
+            if "/health_links" in q.url: return r.fulfill(json=reihen, headers=kopf)
             if "health_link_neu" in q.url: return r.fulfill(json="ab"*32, headers=kopf)
             if q.method == "POST" and "vorsaetze_daten" in q.url: pg.hoch.append(json.loads(q.post_data))
             return r.fulfill(json=[], headers=kopf) if q.method == "GET" else r.fulfill(status=201, headers=kopf)
         pg.route("https://*.supabase.co/**", srv3); pg.goto(URL)
         pg.click("#zahnrad"); pg.fill("#mail", "test@example.com"); pg.fill("#pw", "test"); pg.click("button >> text=Anmelden"); pg.wait_for_selector("text=Synchron"); pg.wait_for_timeout(300); pg.click("text=Zurück")
         return pg
-    reihe = {"challenge":"ch-abc123","user_id":"u2","person":"Mitspieler","ziel_name":"Schritte","ziel":300000,"einheit":"Schritte","start":"2027-01-01","ende":"2027-01-31","icon":"Schuh","farbe":"#f49a86","geschafft":61200}
-    pg = konto("2027-01-07T21:00:00", d, []); pg.click(".ziel-info >> text=Schritte"); pg.click("text=Challenge starten"); pg.fill("#person", "Testname"); pg.click("dialog >> text='Starten'")
-    pg.wait_for_selector("text=Wartet auf Mitspieler"); pg.clock.run_for(3000); pg.wait_for_timeout(300)
-    zz = pg.hoch[-1]["daten"]["ziele"]["s"]; pruefe("Challenge gestartet und hochgeladen", zz["challenge"].startswith("ch-") and zz["person"] == "Testname")
+    pg = konto("2027-01-07T21:00:00", d, []); pg.click(".ziel-info >> text=Schritte")
+    pruefe("Keine Challenge mehr zu sehen", "hallenge" not in pg.inner_text("body"))
     pg.click("text=Einrichten"); pg.click("text=Link erstellen"); pg.wait_for_selector("#link"); pruefe("Health-Link vollständig", pg.input_value("#link").endswith("/functions/v1/schritte?k=" + "ab"*32))
-    pg.click("text=Link kopieren"); pruefe("Link landet in der Zwischenablage", pg.evaluate("navigator.clipboard.readText()").endswith("ab"*32))
-    pg.screenshot(path=os.path.join(OUT, "20-health.png")); pg.evaluate("document.querySelector('.blatt-inhalt').scrollTop=420"); bild(pg, "21-health2"); pruefe("Keine Fehler (9a)", not pg.fehler)
+    pg.click("text=Link kopieren"); pruefe("Link landet in der Zwischenablage", pg.evaluate("navigator.clipboard.readText()").endswith("ab"*32)); pruefe("Keine Fehler (9a)", not pg.fehler)
     d2 = json.loads(json.dumps(d)); d2["ziele"]["s"].update(challenge="ch-abc123", person="Testname")
-    pg = konto("2027-01-07T21:00:00", d2, [reihe]); pruefe("Heute zeigt den Abstand", pg.is_visible("text=Mitspieler führt mit 7.650")); bild(pg, "18-challenge-heute")
-    pg.click(".ziel-info >> text=Schritte"); bild(pg, "19-challenge-detail"); pruefe("Keine Einladung an sich selbst", not pg.is_visible("text=fordert dich heraus"))
-    pg = konto("2026-12-31T15:00:00", {"ziele":{},"eintraege":{}}, [dict(reihe, geschafft=0)]); pruefe("Einladung im leeren Konto", pg.is_visible("text=Mitspieler fordert dich heraus")); bild(pg, "22-einladung")
-    pg.click("text='Mitmachen'"); pg.fill("#person", "Zweite"); pg.click("dialog >> text=Bin dabei"); pg.wait_for_selector("text=Startet bald"); pg.clock.run_for(3000); pg.wait_for_timeout(300)
-    zz = list(pg.hoch[-1]["daten"]["ziele"].values())[0]; pruefe("Mitmachen legt dasselbe Ziel an", (zz["challenge"], zz["ziel"], zz["ende"], zz["person"]) == ("ch-abc123", 300000, "2027-01-31", "Zweite") and not pg.is_visible("text=fordert dich heraus"))
-    pg = konto("2027-01-07T21:00:00", d, [reihe]); pg.click("text='Mitmachen'"); pg.fill("#person", "Dritte"); pg.click("dialog >> text=Bin dabei"); pg.wait_for_selector("text=führt mit 7.650")
-    pruefe("Vorhandenes Ziel wird übernommen", pg.locator(".ziel-name >> text='Schritte'").count() == 1); pruefe("Keine Fehler (9b)", not pg.fehler)
+    pg = konto("2027-01-07T21:00:00", d2, [{"ziel_id":"s","zuletzt":"2027-01-07T17:05:00+00:00"}]); pg.clock.run_for(3000); pg.wait_for_timeout(300); bild(pg, "18-schritte-heute")
+    zz = pg.hoch[-1]["daten"]["ziele"]["s"]; pruefe("Challenge-Reste sind aus den Daten entfernt", "challenge" not in zz and "person" not in zz and zz["ziel"] == 300000 and len([k for k in pg.hoch[-1]["daten"]["eintraege"] if k.startswith("s|")]) == 5)
+    pg.click("[aria-label='Schritte eintragen']"); pruefe("Knopf im Eintragen-Fenster", pg.get_attribute("dialog a", "href") == "shortcuts://run-shortcut?name=Schritte%20senden"); bild(pg, "19-eintragen"); pg.click("dialog >> text=Abbrechen")
+    pg.click(".ziel-info >> text=Schritte"); pruefe("Zuletzt empfangen wird angezeigt", pg.is_visible("text=Zuletzt empfangen: heute, 18:05 Uhr")); bild(pg, "20-detail"); pruefe("Keine Fehler (9b)", not pg.fehler); print(pg.fehler)
 
     # 6. Offline-Start über den Service Worker, fremder Speicher bleibt
     c = b.new_context(); pg = c.new_page(); pg.goto(URL); pg.evaluate("caches.open('essensplan-v98')")
